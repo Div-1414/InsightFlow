@@ -1,0 +1,191 @@
+# ============================================================
+# InsightFlow - Production Git Ignore
+# ============================================================
+
+
+# ============================================================
+# PYTHON / DJANGO
+# ============================================================
+
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Python virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Python packaging
+*.egg
+*.egg-info/
+dist/
+build/
+
+# Python testing / coverage
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+
+
+# ============================================================
+# DJANGO
+# ============================================================
+
+# Runtime logs
+*.log
+logs/
+
+# Collected static files
+staticfiles/
+
+# User-uploaded / generated media
+media/
+
+# Local Django database
+db.sqlite3
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+
+
+# ============================================================
+# ENVIRONMENT VARIABLES / SECRETS
+# ============================================================
+
+# NEVER commit real environment files
+.env
+.env.*
+!.env.example
+
+
+# ============================================================
+# NODE / REACT / VITE
+# ============================================================
+
+node_modules/
+
+# React/Vite build output
+build/
+dist/
+
+# Vite cache
+.vite/
+
+# npm logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+
+# ============================================================
+# FRONTEND ENVIRONMENT FILES
+# ============================================================
+
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+
+# ============================================================
+# IDE / EDITORS
+# ============================================================
+
+.vscode/
+.idea/
+
+# VS Code local history
+.history/
+
+# JetBrains
+*.iml
+
+
+# ============================================================
+# OPERATING SYSTEM
+# ============================================================
+
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+
+# ============================================================
+# DATABASE / DOCKER LOCAL DATA
+# ============================================================
+
+postgres_data/
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+
+
+# ============================================================
+# TEMPORARY / DEVELOPMENT FILES
+# ============================================================
+
+scratch/
+tmp/
+temp/
+*.tmp
+*.temp
+*.bak
+*.backup
+
+
+# ============================================================
+# GENERATED REPORTS / EXPORTS
+# ============================================================
+
+*.csv
+*.xlsx
+
+# Keep documentation examples if required later
+# !docs/**/*.csv
+# !docs/**/*.xlsx
+
+
+# ============================================================
+# DEBUG / DEVELOPMENT OUTPUT
+# ============================================================
+
+*.dump
+*.sql
+*.sqlite
+*.prof
+*.pstats
+
+
+# ============================================================
+# CACHE / TOOLING
+# ============================================================
+
+.cache/
+.pyre/
+.mypy_cache/
+.ruff_cache/
+
+
+# ============================================================
+# LOCAL DEVELOPMENT CONFIG
+# ============================================================
+
+*.local
+
+# Documentation / local project docs
+docs/
+
+# Development backup - keep locally, don't push
+backend/emails_backup/

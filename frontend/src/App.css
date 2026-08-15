@@ -1,0 +1,11 @@
+.App {
+  min-height: 100vh;
+}
+
+.landing-page {
+  overflow-x: hidden;
+}
+
+.landing-page .navbar {
+  z-index: 1000;
+}

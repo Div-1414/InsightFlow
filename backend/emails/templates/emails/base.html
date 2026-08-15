@@ -1,0 +1,616 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    {% load tz %}
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="color-scheme" content="light">
+    <meta name="supported-color-schemes" content="light">
+    <title>{{ subject }}</title>
+    <style>
+        /* ══════════════════════════════════════════════
+           RESET
+        ══════════════════════════════════════════════ */
+        body, table, td, a { -webkit-text-size-adjust: 100%; }
+        img { -ms-interpolation-mode: bicubic; border: 0; height: auto; line-height: 100%; outline: none; text-decoration: none; }
+        table { border-collapse: collapse !important; }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            background-color: #F1EDE4;
+            color: #24262E;
+            margin: 0;
+            padding: 0;
+            width: 100% !important;
+            min-width: 100%;
+        }
+
+        /* ══════════════════════════════════════════════
+           OUTER WRAPPER
+        ══════════════════════════════════════════════ */
+        .email-wrapper {
+            width: 100%;
+            background-color: #F1EDE4;
+            background-image: linear-gradient(180deg, #F8F4EA 0%, #F1EDE4 40%, #EFEBE2 100%);
+            padding: 48px 20px;
+            box-sizing: border-box;
+        }
+
+        .email-container {
+            max-width: 600px;
+            margin: 0 auto;
+            background-color: #FFFFFF;
+            border-radius: 18px;
+            overflow: hidden;
+            border: 1px solid #EAE2CF;
+            box-shadow: 0 2px 8px rgba(31, 26, 10, 0.04), 0 18px 44px rgba(31, 26, 10, 0.10);
+        }
+
+        /* ══════════════════════════════════════════════
+           HEADER + RECREATED LOGO
+        ══════════════════════════════════════════════ */
+        .email-header {
+            position: relative;
+            background-color: #14151C;
+            background-image: radial-gradient(circle at 50% -20%, rgba(212, 160, 23, 0.35) 0%, rgba(20, 21, 28, 0) 60%);
+            padding: 40px 40px 32px 40px;
+            text-align: center;
+        }
+
+        .header-accent {
+            height: 3px;
+            width: 100%;
+            background-image: linear-gradient(90deg, #C8942B 0%, #F3D27A 25%, #E8833A 50%, #F3D27A 75%, #C8942B 100%);
+        }
+
+        .logo-link { text-decoration: none; display: inline-block; }
+
+        /* Recreated mark: ascending bars + trend arrow (no <img>, pure CSS) */
+        .logo-icon {
+            position: relative;
+            width: 58px;
+            height: 46px;
+            margin: 0 auto 14px auto;
+        }
+        .logo-icon .bar {
+            position: absolute;
+            bottom: 0;
+            width: 9px;
+            border-radius: 3px 3px 1px 1px;
+            background-image: linear-gradient(180deg, #FBE7A8 0%, #E3AE33 45%, #A9760F 100%);
+            box-shadow: 0 1px 3px rgba(0,0,0,0.35);
+        }
+        .logo-icon .bar1 { left: 0;  height: 16px; opacity: 0.92; }
+        .logo-icon .bar2 { left: 15px; height: 25px; opacity: 0.95; }
+        .logo-icon .bar3 { left: 30px; height: 33px; }
+        .logo-icon .bar4 { left: 45px; height: 42px; }
+        .logo-icon .dot {
+            position: absolute;
+            width: 5px; height: 5px;
+            border-radius: 50%;
+            background-color: #FCEFC7;
+            box-shadow: 0 0 0 2px rgba(20,21,28,0.6);
+        }
+        .logo-icon .dot1 { left: 3px;  bottom: 15px; }
+        .logo-icon .dot2 { left: 18px; bottom: 24px; }
+        .logo-icon .dot3 { left: 33px; bottom: 32px; }
+        .logo-icon .arrow-line {
+            position: absolute;
+            left: 1px;
+            top: 12px;
+            width: 50px;
+            height: 2px;
+            background-image: linear-gradient(90deg, #F3D27A 0%, #E3AE33 100%);
+            transform: rotate(-27deg);
+            transform-origin: left center;
+            border-radius: 2px;
+        }
+        .logo-icon .arrow-head {
+            position: absolute;
+            right: -3px;
+            top: 0px;
+            width: 0; height: 0;
+            border-left: 8px solid #E3AE33;
+            border-top: 5px solid transparent;
+            border-bottom: 5px solid transparent;
+            transform: rotate(-27deg);
+        }
+
+        .logo-wordmark {
+            color: #F7F3E9;
+            font-size: 23px;
+            font-weight: 800;
+            letter-spacing: -0.4px;
+            font-family: Georgia, 'Times New Roman', serif;
+        }
+        .logo-wordmark span {
+            background-image: linear-gradient(90deg, #F3D27A, #E3AE33);
+            -webkit-background-clip: text;
+            background-clip: text;
+            color: #D4A017; /* fallback for clients without background-clip support */
+        }
+
+        .logo-fallback { display: none; }
+
+        /* ══════════════════════════════════════════════
+           CONTENT
+        ══════════════════════════════════════════════ */
+        .email-content {
+            padding: 44px 44px 36px 44px;
+            line-height: 1.7;
+            font-size: 15px;
+            color: #3E4149;
+        }
+
+        .email-title {
+            font-family: Georgia, 'Times New Roman', serif;
+            font-size: 25px;
+            font-weight: 700;
+            color: #1B1C22;
+            margin-top: 0;
+            margin-bottom: 18px;
+            text-align: center;
+            line-height: 1.35;
+            letter-spacing: -0.2px;
+        }
+
+        .intro-text {
+            font-size: 15px;
+            color: #52555E;
+            line-height: 1.75;
+            margin-bottom: 8px;
+        }
+
+        h2 {
+            font-size: 12.5px;
+            font-weight: 700;
+            color: #A9760F;
+            margin-top: 32px;
+            margin-bottom: 14px;
+            text-transform: uppercase;
+            letter-spacing: 1.2px;
+        }
+
+        /* ══════════════════════════════════════════════
+           SUMMARY / INFO CARD TABLES
+        ══════════════════════════════════════════════ */
+        .summary-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 4px 0 26px 0;
+            border-radius: 12px;
+            overflow: hidden;
+            border: 1px solid #ECE6D8;
+            font-size: 14px;
+        }
+
+        .summary-table th {
+            background-color: #FBF8F1;
+            font-weight: 600;
+            color: #8A8D97;
+            text-align: left;
+            padding: 13px 18px;
+            border-bottom: 1px solid #F0EBDD;
+            width: 42%;
+            font-size: 12px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .summary-table td {
+            padding: 13px 18px;
+            color: #1B1C22;
+            border-bottom: 1px solid #F0EBDD;
+            font-size: 14px;
+            background-color: #FFFFFF;
+        }
+
+        .summary-table tr:last-child th,
+        .summary-table tr:last-child td {
+            border-bottom: none;
+        }
+
+        .password-cell {
+            font-family: 'Courier New', Courier, monospace;
+            font-weight: 700;
+            color: #A9760F;
+            background-color: #FFF9EA;
+            font-size: 14px;
+            letter-spacing: 0.6px;
+            padding-top: 10px !important;
+            padding-bottom: 10px !important;
+        }
+
+        .invoice-cell { font-family: 'Courier New', Courier, monospace; font-weight: 700; letter-spacing: 0.3px; }
+        .amount-paid { font-weight: 700; color: #16803D; }
+        .amount-due { font-weight: 700; color: #C2410C; }
+        .remaining-amount { font-weight: 700; color: #A9760F; }
+        .capitalize { text-transform: capitalize; }
+        .plan-name { font-weight: 700; color: #1B1C22; }
+
+        /* ══════════════════════════════════════════════
+           STATUS BADGES — colour intelligently mapped
+        ══════════════════════════════════════════════ */
+        .badge {
+            display: inline-block;
+            padding: 5px 13px;
+            border-radius: 9999px;
+            font-size: 11.5px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.6px;
+        }
+        /* green — success / active / verified */
+        .badge-paid, .badge-active, .badge-verified, .badge-completed, .badge-activated { background-color: #E3F5EA; color: #157347; }
+        /* amber — pending / reminders / trial-ending */
+        .badge-pending, .badge-partially_paid, .badge-renewal_due, .badge-reminder { background-color: #FDF1D6; color: #9A6308; }
+        /* blue — informational / trial */
+        .badge-trial { background-color: #E5F1FC; color: #1D5D9B; }
+        /* red — negative / blocked / failed */
+        .badge-expired, .badge-overdue, .badge-failed, .badge-suspended, .badge-blocked, .badge-deactivated, .badge-cancelled { background-color: #FBE7E4; color: #B3311C; }
+
+        /* ══════════════════════════════════════════════
+           REMARKS / NOTES BOX
+        ══════════════════════════════════════════════ */
+        .remarks-box {
+            background-color: #FAF8F2;
+            border-left: 3px solid #C9B37B;
+            padding: 15px 18px;
+            margin: 6px 0 26px 0;
+            border-radius: 0 10px 10px 0;
+        }
+        .remarks-box p {
+            margin: 0;
+            font-size: 13px;
+            color: #4A4C54;
+            line-height: 1.6;
+        }
+        .remarks-box strong {
+            color: #26272E;
+            display: block;
+            margin-bottom: 4px;
+        }
+
+        /* ══════════════════════════════════════════════
+           CTA BUTTON — premium gold, subtle shine
+        ══════════════════════════════════════════════ */
+        .cta-container {
+            text-align: center;
+            margin: 34px 0 30px 0;
+        }
+
+        .cta-button {
+            display: inline-block;
+            background-color: #D4A017;
+            background-image: linear-gradient(135deg, #E3AE33 0%, #C8942B 55%, #A9760F 100%);
+            color: #1B1500 !important;
+            font-weight: 700;
+            font-size: 15px;
+            text-decoration: none;
+            padding: 15px 36px;
+            border-radius: 9999px;
+            letter-spacing: 0.3px;
+            box-shadow: 0 8px 18px rgba(180, 130, 20, 0.30);
+        }
+        .cta-button:hover {
+            background-image: linear-gradient(135deg, #F3D27A 0%, #E3AE33 55%, #C8942B 100%);
+        }
+
+        /* ══════════════════════════════════════════════
+           SECURITY NOTICE
+        ══════════════════════════════════════════════ */
+        .security-notice {
+            background-color: #FFF6E9;
+            border-left: 3px solid #E8833A;
+            padding: 17px 19px;
+            margin: 30px 0 6px 0;
+            border-radius: 0 10px 10px 0;
+        }
+
+        .security-notice p {
+            color: #9A4A12;
+            margin: 0 0 7px 0;
+            font-size: 13px;
+            font-weight: 700;
+        }
+
+        .security-notice ul {
+            color: #7C4213;
+            margin: 6px 0 0 0;
+            padding-left: 18px;
+            font-size: 13px;
+            line-height: 1.65;
+        }
+
+        /* ══════════════════════════════════════════════
+           FOOTER
+        ══════════════════════════════════════════════ */
+        .email-footer {
+            background-color: #FAF7EF;
+            padding: 30px 40px;
+            text-align: center;
+            font-size: 12px;
+            color: #A2A4AC;
+            border-top: 1px solid #EFE8D6;
+            line-height: 1.65;
+        }
+
+        .email-footer strong {
+            color: #6E7078;
+        }
+
+        .footer-link {
+            color: #A9760F;
+            text-decoration: underline;
+        }
+
+        .security-link { color: #9A4A12; }
+
+        .divider {
+            border: none;
+            border-top: 1px solid #F0EBDD;
+            margin: 26px 0;
+        }
+
+        /* ══════════════════════════════════════════════
+           RESPONSIVE
+        ══════════════════════════════════════════════ */
+        @media only screen and (max-width: 620px) {
+            .email-wrapper { padding: 16px 8px !important; }
+            .email-content { padding: 30px 22px !important; }
+            .email-header { padding: 32px 22px 24px 22px !important; }
+            .email-footer { padding: 26px 22px !important; }
+            .summary-table th, .summary-table td {
+                display: block;
+                width: 100%;
+                box-sizing: border-box;
+            }
+            .summary-table th { border-bottom: none; padding-bottom: 4px; }
+        }
+
+        /* Respect reduced-motion preferences where supported */
+        @media (prefers-reduced-motion: reduce) {
+            .cta-button { transition: none !important; }
+        }
+    </style>
+</head>
+<body>
+    <div class="email-wrapper">
+        <div class="email-container">
+
+            <!-- ══ HEADER ══ -->
+            <div class="email-header">
+                <a href="#" class="logo-link" aria-label="InsightFlow">
+                    <div class="logo-icon">
+                        <span class="bar bar1"></span>
+                        <span class="bar bar2"></span>
+                        <span class="bar bar3"></span>
+                        <span class="bar bar4"></span>
+                        <span class="dot dot1"></span>
+                        <span class="dot dot2"></span>
+                        <span class="dot dot3"></span>
+                        <span class="arrow-line"></span>
+                        <span class="arrow-head"></span>
+                    </div>
+                    <div class="logo-wordmark">Insight<span>Flow</span></div>
+                </a>
+            </div>
+            <div class="header-accent"></div>
+
+            <!-- ══ CONTENT ══ -->
+            <div class="email-content">
+
+                <!-- Subject / Title -->
+                <h1 class="email-title">{{ subject }}</h1>
+
+                <!-- Intro paragraph -->
+                {% if intro_html %}
+                <div class="intro-text">{{ intro_html|safe }}</div>
+                {% endif %}
+
+                <hr class="divider">
+
+                <!-- ─ Payment Summary Card ─ -->
+                {% if show_payment_summary %}
+                <h2>&#128202; Payment Summary</h2>
+                <table class="summary-table" role="presentation">
+                    {% if invoice_number %}
+                    <tr>
+                        <th scope="row">Invoice / Receipt #</th>
+                        <td class="invoice-cell">{{ invoice_number }}</td>
+                    </tr>
+                    {% endif %}
+                        <tr>
+                        <th scope="row">Company Name</th>
+                        <td>{{ company_name }}</td>
+                    </tr>
+                    {% if transaction_status or status %}
+                    <tr>
+                        <th scope="row">Payment Status</th>
+                        <td>
+                            {% with status_val=transaction_status|default:status %}
+                            <span class="badge badge-{{ status_val|lower|slugify }}">
+                                {{ status_val|title }}
+                            </span>
+                            {% endwith %}
+                        </td>
+                    </tr>
+                    {% endif %}
+                    {% if amount_paid %}
+                    <tr>
+                        <th scope="row">Amount Paid</th>
+                            <td class="amount-paid">₹{{ amount_paid }}</td>
+                    </tr>
+                    {% endif %}
+                    {% if amount_due %}
+                    <tr>
+                        <th scope="row">Outstanding Amount</th>
+                            <td class="amount-due">₹{{ amount_due }}</td>
+                    </tr>
+                    {% endif %}
+                    {% if remaining_amount %}
+                    <tr>
+                        <th scope="row">Remaining Balance</th>
+                            <td class="remaining-amount">₹{{ remaining_amount }}</td>
+                    </tr>
+                    {% endif %}
+                    {% if payment_date %}
+                    <tr>
+                        <th scope="row">Payment Date</th>
+                        <td>{{ payment_date }}</td>
+                    </tr>
+                    {% endif %}
+                    {% if due_date %}
+                    <tr>
+                        <th scope="row">Due Date</th>
+                        <td>{{ due_date }}</td>
+                    </tr>
+                    {% endif %}
+                    {% if payment_method %}
+                    <tr>
+                        <th scope="row">Payment Method</th>
+                            <td class="capitalize">{{ payment_method|title }}</td>
+                    </tr>
+                    {% endif %}
+                    {% if plan_name %}
+                    <tr>
+                        <th scope="row">Subscription Plan</th>
+                        <td class="plan-name">{{ plan_name }}</td>
+                    </tr>
+                    {% endif %}
+                </table>
+
+                <!-- Payment Remarks / Notes (Only displayed if provided) -->
+                {% if payment_notes %}
+                <div class="remarks-box">
+                    <p><strong>&#128221; Platform Owner Remarks / Notes:</strong> {{ payment_notes }}</p>
+                </div>
+                {% endif %}
+                {% endif %}
+
+                <!-- ─ Subscription Summary Card ─ -->
+                {% if show_subscription_summary %}
+                <h2>&#128230; Subscription Details</h2>
+                <table class="summary-table" role="presentation">
+                    <tr>
+                        <th scope="row">Company Name</th>
+                        <td>{{ company_name }}</td>
+                    </tr>
+                    {% if plan_name %}
+                    <tr>
+                        <th scope="row">Current Plan</th>
+                        <td class="plan-name">{{ plan_name }}</td>
+                    </tr>
+                    {% endif %}
+                    {% if status %}
+                    <tr>
+                        <th scope="row">Subscription Status</th>
+                        <td>
+                            <span class="badge badge-{{ status|lower|slugify }}">
+                                {{ status|title }}
+                            </span>
+                        </td>
+                    </tr>
+                    {% endif %}
+                    {% if renewal_date %}
+                    <tr>
+                        <th scope="row">Renewal Date</th>
+                        <td>{{ renewal_date }}</td>
+                    </tr>
+                    {% endif %}
+                    {% if expiry_date %}
+                    <tr>
+                        <th scope="row">Expiration Date</th>
+                        <td>{{ expiry_date }}</td>
+                    </tr>
+                    {% endif %}
+                </table>
+                {% endif %}
+
+                <!-- ─ Credentials Table ─ -->
+                {% if show_credentials %}
+                <h2>&#128274; Account Credentials</h2>
+                <table class="summary-table" role="presentation">
+                    <tr>
+                        <th scope="row">Company Name</th>
+                        <td>{{ company_name }}</td>
+                    </tr>
+                    {% if owner_name %}
+                    <tr>
+                        <th scope="row">Account Owner</th>
+                        <td>{{ owner_name }}</td>
+                    </tr>
+                    {% endif %}
+                    {% if username %}
+                    <tr>
+                        <th scope="row">Login Email</th>
+                        <td>{{ username }}</td>
+                    </tr>
+                    {% endif %}
+                    {% if temp_password %}
+                    <tr>
+                        <th scope="row">Temporary Password</th>
+                        <td class="password-cell">{{ temp_password }}</td>
+                    </tr>
+                    {% endif %}
+                    {% if plan_name %}
+                    <tr>
+                        <th scope="row">Subscription Plan</th>
+                        <td>{{ plan_name }}</td>
+                    </tr>
+                    {% endif %}
+                    {% if status %}
+                    <tr>
+                        <th scope="row">Account Status</th>
+                        <td><span class="badge badge-{{ status|lower|slugify }}">{{ status|title }}</span></td>
+                    </tr>
+                    {% endif %}
+                    {% if date_created %}
+                    <tr>
+                        <th scope="row">Date Created</th>
+                        <td>{{ date_created }}</td>
+                    </tr>
+                    {% endif %}
+                </table>
+                {% endif %}
+
+                <!-- ─ CTA Button ─ -->
+                {% if cta_url and cta_text %}
+                <div class="cta-container">
+                    <a href="{{ cta_url }}" class="cta-button">
+                        {{ cta_text }}
+                    </a>
+                </div>
+                {% endif %}
+
+                <!-- ─ Security Notice ─ -->
+                {% if show_security_notice %}
+                <div class="security-notice">
+                    <p>&#128274; Security Notice</p>
+                    <ul>{% if temp_password %}<li><strong>Change your temporary password</strong> immediately after your first login.</li>{% endif %}
+                        <li>Never share your login credentials or payment info with unauthorized parties.</li>
+                        <li>If you believe a payment record is incorrect, contact <a href="mailto:insightflow.platform@gmail.com" class="security-link">InsightFlow Support</a>.</li>
+                    </ul>
+                </div>
+                {% endif %}
+
+            </div><!-- /email-content -->
+
+            <!-- ══ FOOTER ══ -->
+            <div class="email-footer">
+                <p>
+                    <strong>InsightFlow</strong> &mdash; AI-Powered Business Intelligence Platform
+                </p>
+                <p>
+                    This is an automated message sent on behalf of <strong>InsightFlow Team</strong>.<br>
+                    If you believe you received this in error, please
+                    <a href="mailto:insightflow.platform@gmail.com" class="footer-link">contact our support team</a>.
+                </p>
+                <p>&copy; 2026 InsightFlow Technologies. All rights reserved.</p>
+            </div>
+
+        </div><!-- /email-container -->
+    </div><!-- /email-wrapper -->
+</body>
+</html>
