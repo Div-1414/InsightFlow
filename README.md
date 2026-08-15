@@ -2,691 +2,658 @@
 
 ## AI-Powered Business Intelligence & Inventory Management SaaS Platform
 
-InsightFlow is a multi-tenant SaaS platform designed to help businesses manage their inventory, sales, purchases, suppliers, customers, treasury, reports, and business intelligence from a centralized platform.
+InsightFlow is a full-stack, multi-tenant SaaS platform built to help businesses manage their **inventory, sales, purchases, customers, suppliers, warehouses, treasury, reports, analytics, notifications, subscriptions, and business insights** from one centralized system.
 
-The system is designed around two subscription tiers:
-
-- **InsightFlow Core** — Inventory-focused platform
-- **InsightFlow Business Suite** — Complete business management suite with Inventory + Business Intelligence & Analytics
-
-The platform also includes a dedicated **Platform Owner** system for managing companies, subscriptions, pricing, revenue, notifications, branding, and platform-level operations.
+The project combines a **React + Vite frontend**, **Django + Django REST Framework backend**, **WebSockets/Django Channels**, **Redis**, **Docker**, **SMTP-based automated emails**, and **Python data/ML technologies**.
 
 ---
 
-# Table of Contents
+## 📌 Project Overview
 
-- [Project Overview](#project-overview)
-- [Key Highlights](#key-highlights)
-- [Subscription Architecture](#subscription-architecture)
-- [System Architecture](#system-architecture)
-- [Technology Stack](#technology-stack)
-- [Major Modules](#major-modules)
-- [Platform Owner](#platform-owner)
-- [Inventory Management](#inventory-management)
-- [Sales Management](#sales-management)
-- [Purchase Management](#purchase-management)
-- [Customer & Supplier Management](#customer--supplier-management)
-- [Treasury & Passbook](#treasury--passbook)
-- [Reports](#reports)
-- [Business Intelligence & Analytics](#business-intelligence--analytics)
-- [Notifications](#notifications)
-- [Automated Email System](#automated-email-system)
-- [Docker](#docker)
-- [Project Structure](#project-structure)
-- [Prerequisites](#prerequisites)
-- [Environment Configuration](#environment-configuration)
-- [Backend Setup](#backend-setup)
-- [Frontend Setup](#frontend-setup)
-- [Running with Docker](#running-with-docker)
-- [SMTP Configuration](#smtp-configuration)
-- [Database](#database)
-- [Subscription & Trial System](#subscription--trial-system)
-- [Security & Multi-Tenancy](#security--multi-tenancy)
-- [Development Notes](#development-notes)
-- [Future Improvements](#future-improvements)
-- [License](#license)
-
----
-
-# Project Overview
-
-InsightFlow is built as a multi-tenant business management SaaS platform.
-
-The system separates the responsibilities of the platform owner and individual company accounts.
+InsightFlow is designed around two main levels:
 
 ### Platform Owner
 
-The Platform Owner manages the SaaS platform itself, including:
+The Platform Owner manages the SaaS platform itself:
 
 - Company management
-- Company activation/suspension/blocking
+- Company activation, suspension, and status control
+- Pricing plans
 - Subscription management
-- Pricing configuration
-- Revenue and payment information
-- Platform branding
+- Payment management
+- Revenue monitoring
+- Platform reports
+- Contact/inquiry management
+- Broadcasts
+- Support management
 - Platform notifications
-- Customer inquiries
-- System-level monitoring
+- Company monitoring
 
-### Company Users
+### Company Dashboard
 
-Each company operates inside its own isolated tenant environment.
+Each company receives its own business environment for managing:
 
-Depending on the company's subscription and permissions, users can access:
-
-- Dashboard
 - Products
 - Categories
-- Warehouses
 - Suppliers
 - Customers
 - Sales
+- Invoices
 - Purchase Orders
+- Warehouses
+- Stock
+- Warehouse transfers
 - Treasury
 - Reports
-- Business Intelligence
 - Analytics
+- Business insights
 - Notifications
+- Team/users
 - Company settings
+- Branding
 
 ---
 
-# Key Highlights
+# 🚀 Key Features
 
-- Multi-tenant SaaS architecture
-- Django REST Framework backend
-- React frontend
-- Role-based access control
-- Subscription-based feature access
-- Inventory management
-- Product and category management
-- Warehouse management
-- Supplier management
-- B2B customer management
-- Sales management
-- Purchase order management
-- Treasury management
-- Treasury Passbook PDF generation
-- Business Intelligence and Analytics
-- Reports
-- Automated email system
-- Real-time in-app notifications
-- WebSocket communication
-- Docker-based service communication
-- Platform Owner dashboard
-- Subscription trials
-- Pricing management
-- Company status management
-- Audit and activity information
-- Responsive frontend
-- Glassmorphism-based selection interfaces
-- Server-side searching and pagination
-- PDF report generation
-- Company-level data isolation
+## 🏢 Multi-Tenant SaaS
 
----
+InsightFlow follows a company-aware SaaS architecture.
 
-# Subscription Architecture
+Business data is scoped to the appropriate company so that different companies can independently manage their:
 
-InsightFlow uses a simplified two-plan architecture.
-
-## 1. InsightFlow Core
-
-This is the current Inventory-only plan.
-
-It provides access to the core business and inventory management functionality, including:
-
-- Products
-- Categories
-- Suppliers
-- Warehouses
 - Customers
+- Suppliers
+- Products
 - Sales
-- Purchase Orders
+- Purchases
+- Warehouses
+- Inventory
 - Treasury
-- Inventory reports
-- Stock management
-- Inventory alerts
+- Reports
+- Notifications
+
+The platform also separates Platform Owner functionality from company-level functionality.
 
 ---
 
-## 2. InsightFlow Business Suite
+# 📦 Inventory Management
 
-This is the complete business management plan.
+The Inventory module manages the complete product and stock workflow.
 
-It includes everything in **InsightFlow Core**, plus:
+### Products
 
-- Business Intelligence
-- Analytics
-- Business dashboards
-- Advanced business insights
-- Analytics reports
-- Data visualization
-- Business analysis functionality
+- Product creation and management
+- Product categories
+- Product codes
+- Supplier association
+- Stock quantities
+- Product searching
+- Category-based filtering
+
+### Suppliers
+
+- Supplier management
+- Supplier ID/code
+- Supplier contact information
+- Supplier-product association
+- Supplier-specific purchasing
+
+### Warehouses
+
+- Warehouse management
+- Warehouse stock
+- Stock movements
+- Warehouse transfers
+- Stock tracking
+
+### Purchase Orders
+
+- Supplier selection
+- Searchable supplier selection
+- Product selection
+- Supplier-based product filtering
+- Category-based product filtering
+- Purchase order creation
+- Receive Goods workflow
+- Warehouse integration
+- Inventory updates
 
 ---
 
-## Business Suite Trial
+# 👥 Customer Management
 
-A trial is provided for the **InsightFlow Business Suite**.
-
-The trial is not a third subscription tier in the normal paid-plan structure.
-
-Instead:
-
-```text
-Business Suite Trial
-        ↓
-Trial access to
-InsightFlow Business Suite
-The Platform Owner can configure the trial duration.
-
-System Architecture
-
-High-level architecture:
-
-                    ┌──────────────────────────┐
-                    │       End Users          │
-                    └────────────┬─────────────┘
-                                 │
-                                 ▼
-                    ┌──────────────────────────┐
-                    │     React Frontend       │
-                    │      Vite / React        │
-                    └────────────┬─────────────┘
-                                 │
-                  REST API       │       WebSocket
-                                 │
-                    ┌────────────▼─────────────┐
-                    │      Django Backend      │
-                    │   Django REST Framework  │
-                    └────────────┬─────────────┘
-                                 │
-              ┌──────────────────┼──────────────────┐
-              │                  │                  │
-              ▼                  ▼                  ▼
-       ┌────────────┐    ┌──────────────┐   ┌──────────────┐
-       │ Database   │    │ Notifications│   │ Email / SMTP │
-       │            │    │  WebSockets  │   │    System    │
-       └────────────┘    └──────────────┘   └──────────────┘
-              │
-              ▼
-       ┌────────────────────┐
-       │ Business Modules   │
-       │ Inventory / Sales  │
-       │ Purchase / Treasury│
-       │ Analytics / Reports│
-       └────────────────────┘
-
-Docker can be used to provide the required service environment and communication between application services.
-Technology Stack
-Frontend
-React.js
-Vite
-JavaScript
-Axios
-React Router
-Bootstrap
-CSS
-Responsive UI
-Custom UI components
-Glassmorphism components
-Backend
-Python
-Django
-Django REST Framework
-Django Channels
-WebSockets
-ReportLab
-Pandas
-NumPy
-Scikit-learn
-SciPy
-Database
-
-The project uses SQLite for local development.
-
-The architecture can be configured for a production database such as PostgreSQL.
-
-Infrastructure
-Docker
-Docker Compose
-SMTP
-WebSockets
-Major Modules
-
-InsightFlow is divided into several major modules.
-
-Platform Management
-        │
-        ├── Company Management
-        ├── Subscription Management
-        ├── Pricing Management
-        ├── Revenue / Payments
-        ├── Branding
-        └── Platform Notifications
-
-
-Company Management
-        │
-        ├── Inventory
-        ├── Sales
-        ├── Purchases
-        ├── Customers
-        ├── Suppliers
-        ├── Warehouses
-        ├── Treasury
-        ├── Reports
-        └── Business Suite
-              ├── Analytics
-              └── Business Intelligence
-Platform Owner
-
-The Platform Owner has a dedicated management dashboard.
-
-Main capabilities include:
-
-Company Management
-Create companies
-Activate companies
-Suspend companies
-Block companies
-Restore company access
-Manage company status reasons
-View company information
-
-When blocking or suspending a company, the Platform Owner can provide a reason.
-
-The company can then see:
-
-Account status
-Reason
-Who performed the action
-Date/time
-Recommended next action
-Pricing Management
-
-InsightFlow uses a fixed subscription architecture.
-
-The Platform Owner cannot create arbitrary subscription plans.
-
-The official plans are:
-
-InsightFlow Core
-InsightFlow Business Suite
-Business Suite Trial
-
-The Platform Owner can configure supported pricing information such as:
-
-Monthly price
-Yearly price
-Plan status
-Description
-Features
-Trial duration
-Inventory Management
-
-Inventory management is one of the core modules of InsightFlow.
-
-It includes:
-
-Products
-Product creation
-Product categories
-Product pricing
-Supplier association
-Stock information
-Product selection
-Product filtering
-Categories
-
-Products can be organized into categories.
-
-The product selection workflow respects category filtering so that selecting a category only displays products belonging to that category.
-
-Warehouses
-
-Businesses can manage:
-
-Multiple warehouses
-Warehouse stock
-Stock movements
-Product availability
-Inventory Alerts
-
-The system can provide alerts related to inventory conditions.
-
-Sales Management
-
-The Sales module allows companies to create and manage sales transactions.
-
-Features include:
-
-Customer selection
-Product selection
-Category-based product filtering
-Quantity management
-Pricing
-Sale creation
-Invoice generation
-Customer information
-Treasury integration
-Scalable Customer Selection
-
-Instead of loading a huge customer list into a traditional dropdown, InsightFlow uses a searchable selection dialog.
-
-The dialog provides:
-
-Server-side search
-Pagination
-Debounced search
-Customer information
-Glassmorphism UI
-Responsive design
-
-This approach remains usable even when a company has a large number of customers.
-
-Purchase Management
-
-The Purchase module manages purchase orders and incoming inventory.
-
-Features include:
-
-Supplier selection
-Product selection
-Purchase order creation
-Supplier-specific product filtering
-Category filtering
-Receiving goods
-Warehouse selection
-Inventory updates
-
-The supplier selection interface uses the same scalable searchable dialog system used for customers.
-
-Customer & Supplier Management
-Customers
-
-InsightFlow supports B2B customer management.
+InsightFlow supports B2B customer records.
 
 Customer information includes:
 
-Business Name
-Contact Person / Business Owner
-Email
-Phone
-Address
-GST Number
+- Business Name
+- Email
+- Phone Number
+- Billing Address
+- Contact Person / Business Owner
+- GST Number
+- Active/Inactive status
 
-GST validation is company-specific.
+### GST Validation
 
-The same GST number may exist in two different companies, but duplicate GST numbers are not allowed within the same company account.
-
-Customer deletion also considers existing sales relationships to preserve historical business data.
-
-Suppliers
-
-Supplier information includes supplier identification and business information.
-
-Products can be associated with suppliers.
-
-This association is used when creating purchase orders so that selecting a supplier only exposes products belonging to that supplier.
-
-Treasury & Passbook
-
-The Treasury module manages business financial transactions.
-
-Users can view transaction information directly from the treasury dashboard.
-
-InsightFlow also provides a Treasury Passbook feature.
-
-Users can generate professional PDF statements for:
-
-Today
-Yesterday
-This Week
-Last Week
-This Month
-Last Month
-Current Financial Year
-All Transactions
-Custom Date Range
-
-Optional filters include:
-
-Transaction category
-Transaction type
-Date range
-Passbook PDF
-
-The generated PDF includes:
-
-Company name
-Company address
-GST information when available
-Statement period
-Generated date
-Generated by
-Opening balance
-Total income
-Total expenses
-Net cash flow
-Closing balance
-Transaction table
-Running balance
-Transaction creator
-
-The transaction table can span multiple pages with repeating headers.
-
-The PDF is generated using the existing ReportLab-based report engine.
-
-Reports
-
-InsightFlow provides reporting functionality based on the company's subscription.
-
-Core Reports
-
-Inventory-related reports are available to InsightFlow Core users.
-
-Examples include:
-
-Inventory reports
-Stock-related reports
-Sales-related reports
-Purchase-related reports
-Treasury-related reports
-Business Suite Reports
-
-Business Suite users additionally receive analytics and business intelligence reports.
-
-Report access is controlled by subscription and feature permissions.
-
-Business Intelligence & Analytics
-
-Business Intelligence and Analytics are part of the InsightFlow Business Suite.
-
-The standalone Analytics-only subscription has been removed.
-
-The Business Suite can provide:
-
-Business KPIs
-Analytics dashboards
-Charts
-Data visualization
-Business insights
-Sales analysis
-Revenue analysis
-Inventory analysis
-Trend analysis
-Forecasting
-Anomaly detection
-Business health information
-
-The analytics functionality is protected through subscription-based feature access.
-
-Automated Email System
-
-InsightFlow includes an automated email system using SMTP.
-
-The email system is used for platform and company workflows such as:
-
-Welcome emails
-Account activation
-Account deactivation
-Account suspension
-Account blocking
-Subscription-related notifications
-Other system-generated emails
-
-The backend contains dedicated email services and templates.
-
-SMTP Configuration
-
-The SMTP configuration is provided through environment variables.
-
-Never commit your real .env file to GitHub.
-
-The repository contains .env.example files containing placeholders.
-
-A typical backend SMTP configuration looks like:
-
-EMAIL_HOST=smtp.example.com
-EMAIL_PORT=587
-EMAIL_HOST_USER=your-email@example.com
-EMAIL_HOST_PASSWORD=your-smtp-password
-EMAIL_USE_TLS=True
-EMAIL_USE_SSL=False
-DEFAULT_FROM_EMAIL=your-email@example.com
-
-Use the SMTP settings provided by your email provider.
+GST numbers are unique within a company rather than globally.
 
 For example:
 
-SMTP Server
-     │
-     │ SMTP
-     ▼
-Django Email Service
-     │
-     ├── Welcome Email
-     ├── Account Status Email
-     ├── Subscription Email
-     └── Other Notifications
-Important
+```text
+Company A
+GST: 24ABCDE1234F1Z5
+→ Accepted
 
-Never put real SMTP credentials directly inside Python or React source code.
+Company A
+GST: 24ABCDE1234F1Z5
+→ Rejected as duplicate
 
-Use .env instead.
+Company B
+GST: 24ABCDE1234F1Z5
+→ Accepted
+```
 
-Real-Time Notifications
+This allows separate companies to maintain their own customer records without unnecessary cross-company restrictions.
 
-InsightFlow includes a real-time notification system using WebSockets.
+---
 
-The backend uses Django Channels to maintain WebSocket connections.
+# 💰 Sales & Invoicing
 
-The system can deliver notifications without requiring the user to manually refresh the page.
+The Sales module manages sales transactions and invoices.
+
+Features include:
+
+- Searchable customer selection
+- Business-name based customer search
+- Customer contact information
+- GST information
+- Product selection
+- Category filtering
+- Quantity management
+- Warehouse selection
+- Invoice generation
+- Customer information on invoices
+- Stock updates
+- Sales history
+
+Instead of using a large customer dropdown, InsightFlow provides a reusable searchable selection dialog.
+
+---
+
+# 🔎 Scalable Entity Selection
+
+Large dropdowns become difficult to use as the number of customers, suppliers, and products grows.
+
+InsightFlow therefore uses reusable searchable selection dialogs.
+
+The system supports:
+
+- Server-side search
+- Debounced search
+- Pagination
+- Loading states
+- Empty states
+- Selection handling
+- Responsive UI
+- Glassmorphism styling
+
+This approach is used for:
+
+- Customers
+- Suppliers
+- Products
+
+---
+
+# 📊 Business Intelligence & Analytics
+
+InsightFlow contains a Business Intelligence layer for analyzing business data.
+
+Analytics capabilities include:
+
+- KPI dashboards
+- Revenue analysis
+- Sales analysis
+- Inventory analysis
+- Business performance metrics
+- Customer-related analysis
+- Business health scoring
+- Data visualization
+- Forecasting
+- Anomaly detection
+- Business insights
+
+Analytics availability is controlled by subscription and feature access.
+
+---
+
+# 🤖 AI Business Advisor
+
+The project includes a Business Advisor area intended to provide higher-level insights from company data.
+
+It is designed to help users understand:
+
+- Important business trends
+- Performance changes
+- Potential issues
+- Unusual activity
+- Areas that may require attention
+
+The Business Advisor is part of the project's ongoing AI and analytics development.
+
+---
+
+# 📈 Forecasting
+
+The analytics layer uses Python data and machine-learning technologies for forecasting-related functionality.
+
+Technologies include:
+
+- Pandas
+- NumPy
+- SciPy
+- Scikit-learn
+
+Historical business data can be analyzed to identify trends and support future estimates.
+
+---
+
+# 🚨 Anomaly Detection
+
+InsightFlow includes anomaly-detection functionality for identifying unusual business patterns.
 
 Examples include:
 
-Company notifications
-Account status updates
-Subscription-related notifications
-Platform Owner notifications
-Contact/inquiry notifications
+- Revenue drops
+- Unusual sales spikes
+- Inventory abnormalities
+- Other unusual patterns in business data
 
-Notification routing is tenant-aware so that company notifications remain isolated between companies.
+---
 
-Platform Owner notifications are handled separately from company notifications.
+# 💵 Business Treasury
 
-Docker
+The Treasury module acts as an internal cash ledger.
 
-Docker is used to provide a consistent development/runtime environment.
+It tracks:
 
-Docker Compose can be used to run the required services together.
+- Opening balance
+- Cash inflows
+- Cash outflows
+- Current balance
+- Net cash movement
+- Transaction history
+- Transaction categories
+- Transaction types
+- Treasury reports
+- Passbook/PDF functionality
 
-Typical architecture:
+The main balance calculation is:
 
-┌─────────────────────┐
-│      Frontend       │
-│      React/Vite     │
-└──────────┬──────────┘
-           │
-           ▼
-┌─────────────────────┐
-│       Backend       │
-│ Django + DRF        │
-│ Django Channels     │
-└──────────┬──────────┘
-           │
-     ┌─────┴─────┐
-     ▼           ▼
- Database     Supporting
-             Services
+```text
+Opening Balance
+      +
+Total Cash In
+      -
+Total Cash Out
+      =
+Current Balance
+```
 
-Docker helps avoid environment differences between development machines.
+---
 
-Running with Docker
+# 📑 Reports
 
-Make sure Docker Desktop is installed and running.
+InsightFlow provides reporting functionality for business operations.
+
+Reports can contain information related to:
+
+- Sales
+- Inventory
+- Customers
+- Business performance
+- Financial information
+- Treasury
+- Platform operations
+
+Report access is controlled by permissions and subscription features.
+
+---
+
+# 🔔 Notification System
+
+InsightFlow includes an in-app notification system supporting:
+
+- In-app notifications
+- Notification history
+- Notification templates
+- Notification actions
+- Real-time notifications
+- Company notifications
+- Platform notifications
+
+## Real-Time Notifications
+
+The application uses **Django Channels and WebSockets** for real-time communication.
+
+The architecture uses WebSocket groups to route events to the appropriate users.
+
+Conceptually:
+
+```text
+Platform Owner
+     │
+     └── Platform Notifications
+
+
+Company A
+     │
+     └── Company A Notifications
+
+
+Company B
+     │
+     └── Company B Notifications
+```
+
+Tenant-aware notification routing is used so company notifications remain within their intended company environment.
+
+---
+
+# 📧 Automated Email System
+
+InsightFlow includes an automated email system for transactional and account-related communication.
+
+Examples include:
+
+- Welcome emails
+- Account activation emails
+- Account deactivation emails
+- Account suspension emails
+- Other system-generated emails
+
+The system uses **SMTP (Simple Mail Transfer Protocol)** for email delivery.
+
+## SMTP Flow
+
+```text
+User / Platform Action
+        │
+        ▼
+Django Backend
+        │
+        ▼
+Email Service
+        │
+        ▼
+SMTP Server
+        │
+        ▼
+Recipient Email Provider
+        │
+        ▼
+User Inbox
+```
+
+Django reads the SMTP configuration from environment variables.
+
+Typical configuration:
+
+```env
+EMAIL_HOST=
+EMAIL_PORT=
+EMAIL_USE_TLS=
+EMAIL_HOST_USER=
+EMAIL_HOST_PASSWORD=
+DEFAULT_FROM_EMAIL=
+```
+
+### SMTP Security
+
+Real SMTP credentials must never be committed to GitHub.
+
+The repository therefore provides configuration templates such as:
+
+```text
+backend/.env.example
+frontend/.env.example
+```
+
+The actual `.env` files remain local and are excluded by `.gitignore`.
+
+---
+
+# 🐳 Docker
+
+Docker is used to provide a consistent application environment and to support the services required by the project.
+
+The repository contains:
+
+```text
+Dockerfile
+docker-compose.yml
+```
+
+## Start with Docker Compose
 
 From the project root:
 
+```bash
 docker-compose up --build
+```
 
-Or, depending on the Docker Compose version:
+Run in the background:
 
-docker compose up --build
-
-To run the services in the background:
-
+```bash
 docker-compose up -d --build
+```
 
-To stop the services:
+Stop services:
 
+```bash
 docker-compose down
+```
 
-To rebuild after code changes:
+## Simplified Architecture
 
-docker-compose up --build
-Project Structure
+```text
+                    ┌─────────────────────┐
+                    │    React Frontend   │
+                    │       Vite SPA      │
+                    └──────────┬──────────┘
+                               │
+                          HTTP / REST
+                               │
+                    ┌──────────▼──────────┐
+                    │    Django Backend   │
+                    │    REST API         │
+                    └───────┬───────┬─────┘
+                            │       │
+                    ┌───────▼───┐ ┌─▼──────────────┐
+                    │ Database  │ │ Redis / Async  │
+                    │           │ │ / WebSockets   │
+                    └───────────┘ └───────┬────────┘
+                                          │
+                                   ┌──────▼──────┐
+                                   │ SMTP Server │
+                                   └─────────────┘
+```
+
+Docker makes it easier to reproduce the required development/service environment.
+
+---
+
+# 🔌 WebSockets & Real-Time Communication
+
+The backend uses **Django Channels and WebSockets** for real-time functionality.
+
+General flow:
+
+```text
+React Frontend
+      │
+      │ WebSocket
+      ▼
+Django Channels
+      │
+      ▼
+WebSocket Groups
+      │
+      ▼
+Target Users
+```
+
+The primary use case is real-time notification delivery.
+
+---
+
+# 🔐 Authentication & Authorization
+
+InsightFlow includes authentication and role/permission-based access control.
+
+The platform separates access for:
+
+- Platform Owner
+- Company Administrator
+- Company employees/users
+- Other permitted roles
+
+Feature access is also controlled according to the company's subscription plan.
+
+Examples include:
+
+```text
+Core / Inventory Access
+Analytics Access
+Business Suite Access
+```
+
+---
+
+# 💳 Subscription Management
+
+The SaaS platform includes subscription management for companies.
+
+Supported concepts include:
+
+- Pricing plans
+- Company subscriptions
+- Trial subscriptions
+- Active subscriptions
+- Expired subscriptions
+- Suspended companies
+- Subscription feature flags
+- Inventory access
+- Analytics access
+- Business Suite access
+- Payment status
+- Platform-side subscription management
+
+Subscription access determines which platform modules are available to each company.
+
+---
+
+# 🎨 Branding & Company Settings
+
+Company-level configuration includes:
+
+- Company profile
+- Business settings
+- Company branding
+- Primary/secondary colors
+- Company tagline
+- Currency
+- Invoice prefix
+- Invoice configuration
+
+The platform also includes platform-level branding.
+
+---
+
+# 🌐 Landing Website
+
+InsightFlow includes a public-facing website with areas such as:
+
+- Landing Page
+- About
+- Services
+- Pricing
+- Contact
+
+The Contact section can create inquiries that are handled by the platform administration side.
+
+---
+
+# 🧰 Technology Stack
+
+### Frontend
+
+- React.js
+- JavaScript
+- Vite
+- Bootstrap
+- Custom CSS
+- Axios
+- React Router
+- WebSockets
+
+### Backend
+
+- Python
+- Django
+- Django REST Framework
+- Django Channels
+- REST APIs
+- WebSockets
+- Celery-related asynchronous processing
+
+### Data & Machine Learning
+
+- Pandas
+- NumPy
+- SciPy
+- Scikit-learn
+
+### Infrastructure
+
+- Docker
+- Docker Compose
+- Redis
+- SMTP
+
+### Database
+
+The current development configuration uses:
+
+```text
+SQLite
+```
+
+The backend uses Django ORM and can be configured for other supported database environments through Django settings and environment variables.
+
+---
+
+# 📁 Project Structure
+
+```text
 InsightFlow/
 │
 ├── backend/
-│   ├── accounts/
-│   │   └── Authentication, companies, subscriptions, treasury
-│   │
-│   ├── analytics/
-│   │   └── Business Intelligence and Analytics
-│   │
-│   ├── branding/
-│   │   └── Branding configuration
-│   │
-│   ├── common/
-│   │   └── Shared backend functionality
-│   │
-│   ├── config/
-│   │   └── Django configuration
-│   │
-│   ├── emails/
-│   │   └── SMTP services and email templates
-│   │
-│   ├── inventory/
-│   │   └── Products, categories, suppliers, warehouses
-│   │
-│   ├── notifications/
-│   │   └── Notification and WebSocket functionality
-│   │
-│   ├── reports/
-│   │   └── Report and PDF generation
-│   │
-│   ├── sales/
-│   │   └── Customers, sales and invoices
-│   │
-│   ├── support/
-│   │   └── Support/contact functionality
-│   │
-│   ├── website/
-│   │   └── Public website functionality
-│   │
+│   ├── accounts/          # Users, companies, plans & subscriptions
+│   ├── analytics/         # Analytics & business intelligence
+│   ├── branding/          # Branding functionality
+│   ├── common/            # Shared backend functionality
+│   ├── config/             # Django project configuration
+│   ├── emails/             # Automated email system
+│   ├── inventory/          # Products, suppliers, warehouses & purchases
+│   ├── notifications/      # Notifications & WebSockets
+│   ├── reports/            # Reporting functionality
+│   ├── sales/              # Customers, sales & invoices
+│   ├── support/            # Support functionality
+│   ├── website/            # Public website & inquiries
+│   ├── scripts/            # Development/setup utilities
 │   ├── manage.py
 │   ├── requirements.txt
 │   ├── Dockerfile
@@ -696,9 +663,9 @@ InsightFlow/
 │   ├── public/
 │   ├── src/
 │   │   ├── components/
+│   │   ├── context/
 │   │   ├── pages/
-│   │   ├── services/
-│   │   └── ...
+│   │   └── utils/
 │   ├── package.json
 │   ├── package-lock.json
 │   ├── Dockerfile
@@ -706,296 +673,291 @@ InsightFlow/
 │
 ├── docker-compose.yml
 ├── migrate_subscriptions.py
-├── .gitignore
 ├── LICENSE
-└── README.md
-Prerequisites
+├── README.md
+└── .gitignore
+```
 
-Before running InsightFlow manually, install:
+---
 
-Required
-Python 3.x
-Node.js
-npm
-Git
-Recommended
-Docker Desktop
-Docker Compose
-Environment Configuration
+# ⚙️ Local Development Setup
 
-The project uses environment variables for configuration and secrets.
+## Requirements
 
-Never commit real environment files.
+Install:
 
-Create the backend environment file:
+- Python 3.x
+- Node.js
+- npm
+- Git
+- Docker Desktop
 
+---
+
+## 1. Clone the Repository
+
+```bash
+git clone https://github.com/Div-1414/InsightFlow.git
+cd InsightFlow
+```
+
+---
+
+## 2. Backend Setup
+
+```bash
 cd backend
+```
 
-Then create:
+Create a virtual environment.
 
-.env
+### Windows
 
-using:
-
-.env.example
-
-as a reference.
-
-For the frontend, create the required environment file using:
-
-frontend/.env.example
-
-as a reference.
-
-Backend Setup
-
-Navigate to the backend:
-
-cd backend
-
-Create a virtual environment:
-
-Windows
+```powershell
 python -m venv venv
-venv\Scripts\activate
-Linux / macOS
+venv\Scriptsctivate
+```
+
+### macOS / Linux
+
+```bash
 python3 -m venv venv
 source venv/bin/activate
+```
 
 Install dependencies:
 
+```bash
 pip install -r requirements.txt
+```
 
-Create your environment file:
+---
 
-.env
+## 3. Configure Backend Environment
 
-Run migrations:
+Create your local environment file from:
 
+```text
+backend/.env.example
+```
+
+Windows:
+
+```powershell
+copy .env.example .env
+```
+
+macOS/Linux:
+
+```bash
+cp .env.example .env
+```
+
+Configure the required values.
+
+For SMTP:
+
+```env
+EMAIL_HOST=your-smtp-host
+EMAIL_PORT=587
+EMAIL_USE_TLS=True
+EMAIL_HOST_USER=your-email@example.com
+EMAIL_HOST_PASSWORD=your-smtp-password
+DEFAULT_FROM_EMAIL=your-email@example.com
+```
+
+Never commit the real `.env` file.
+
+---
+
+## 4. Run Database Migrations
+
+From the `backend` directory:
+
+```bash
 python manage.py migrate
+```
 
-Check the Django project:
+---
 
-python manage.py check
+## 5. Start the Backend
 
-Start the backend:
-
+```bash
 python manage.py runserver
+```
 
-The backend will normally be available at:
+The Django development server will normally be available at:
 
+```text
 http://127.0.0.1:8000/
-Frontend Setup
+```
 
-Open another terminal.
+---
 
-Navigate to:
+## 6. Frontend Setup
 
+Open another terminal:
+
+```bash
 cd frontend
+```
 
 Install dependencies:
 
+```bash
 npm install
+```
 
-Start the development server:
+Create the local frontend environment file from:
 
+```text
+frontend/.env.example
+```
+
+Configure the backend API URL.
+
+Then start the frontend:
+
+```bash
 npm start
+```
 
-If the project is configured for Vite directly, the equivalent command may be:
+or, depending on the configured scripts:
 
+```bash
 npm run dev
+```
 
-The frontend URL depends on the configured development server.
+---
 
-Database
+# 🧪 Development Checks
 
-SQLite is used for local development.
+### Django
 
-The local database file:
+```bash
+python manage.py check
+```
 
-db.sqlite3
+### Frontend
 
-is intentionally excluded from Git.
+```bash
+npm run build
+```
 
-This means a fresh clone of the repository must create its own database using Django migrations:
+These commands can be used to verify backend configuration and frontend compilation.
 
-python manage.py migrate
+---
 
-For a production deployment, the application can be configured to use PostgreSQL or another supported database configuration.
+# 🔐 Environment & Security
 
-Subscription & Trial System
+The repository intentionally excludes local/private files such as:
 
-InsightFlow uses subscription-based feature access.
-
-The current architecture contains:
-
-InsightFlow Core
-        │
-        └── Inventory functionality
-
-
-InsightFlow Business Suite
-        │
-        ├── Inventory
-        └── Business Intelligence & Analytics
-
-
-Business Suite Trial
-        │
-        └── Temporary Business Suite access
-
-Feature access is controlled by the authenticated company's subscription.
-
-The system also supports company subscription states such as:
-
-Trial
-Active
-Suspended
-Expired
-Blocked
-
-Company account status and subscription status are handled separately.
-
-Security & Multi-Tenancy
-
-InsightFlow is designed as a multi-tenant SaaS application.
-
-Each company operates within its own tenant context.
-
-Company users should only access data belonging to their company.
-
-Tenant isolation is applied across business modules such as:
-
-Products
-Suppliers
-Customers
-Sales
-Purchases
-Treasury
-Reports
-Notifications
-
-Platform Owner functionality is separated from company-level functionality.
-
-Account Status Handling
-
-Company accounts can have different platform statuses.
-
-Active
-
-Normal access according to the company's subscription.
-
-Suspended
-
-The company can authenticate and view its suspension information, but normal company functionality is restricted.
-
-Blocked
-
-The company can authenticate and view its blocking information, but normal company functionality is restricted.
-
-Status information can include:
-
-Status
-Reason
-Date
-Action performed by
-Instructions for the company
-Development Notes
-
-The following files and directories are intentionally excluded from the repository:
-
+```text
 .env
 db.sqlite3
 venv/
 node_modules/
 build/
 media/
+staticfiles/
 docs/
 scratch/
-logs/
+```
 
-These contain local configuration, generated files, development artifacts, or sensitive information.
+The `.gitignore` file prevents these files from being committed.
 
-Important Security Notes
+Real:
 
-Never commit:
+- SMTP passwords
+- API keys
+- Secret keys
+- Database files
+- Local credentials
 
-SMTP passwords
-API keys
-Django secret keys
-Database credentials
-.env files
-Private certificates
-Personal access tokens
+must remain outside the public repository.
 
-Use environment variables instead.
+---
 
-Before publishing changes, always verify:
+# 🔄 Typical Business Workflow
 
-git status
-
-and ensure no sensitive files are staged.
-
-Future Improvements
-
-Potential future improvements include:
-
-Further refinement of AI-powered business analysis
-Additional business intelligence capabilities
-More advanced forecasting
-Additional analytics visualizations
-Additional integrations
-Production deployment optimization
-Additional automated testing
-Performance optimization
-Project Status
-
-InsightFlow currently contains a working end-to-end SaaS architecture with:
-
-Platform Owner dashboard
-Company dashboards
-Inventory management
-Sales
-Purchases
-Customers
-Suppliers
-Warehouses
-Treasury
-Treasury Passbook
-Reports
-Subscription management
-Pricing management
-Business Suite
-Analytics
-Automated email workflows
-Real-time notifications
-Docker support
-Multi-tenant access control
-
-The project is actively maintained for further polishing and improvements.
-
-Author
-Divy Javiya
-
-Developer and creator of InsightFlow.
-
-InsightFlow was developed as a major academic software project and is also maintained as a personal portfolio project.
-
-License
-
-Copyright (c) 2026 Divy Javiya.
-
-All Rights Reserved.
-
-See the LICENSE file for the complete terms governing the use of this source code.
-
-
-
-### 🔥 A few important changes I made from your old README
-
-
-I deliberately removed the old:
-
+A simplified company workflow looks like:
 
 ```text
-docs/README.md
+Company
+   │
+   ├── Create Categories
+   │
+   ├── Register Products
+   │       │
+   │       └── Assign Suppliers
+   │
+   ├── Manage Warehouses
+   │
+   ├── Add Customers
+   │
+   ├── Create Purchase Orders
+   │       │
+   │       └── Receive Goods
+   │
+   ├── Inventory Updated
+   │
+   ├── Create Sales
+   │       │
+   │       └── Generate Invoice
+   │
+   ├── Treasury Updated
+   │
+   └── Reports / Analytics / Insights
+```
+
+---
+
+# 🎯 Project Goals
+
+InsightFlow was developed to combine several real-world business requirements into one SaaS platform:
+
+- Multi-tenant architecture
+- Inventory management
+- Sales and purchasing workflows
+- Warehouse management
+- Business intelligence
+- Analytics
+- Machine learning
+- Automated email communication
+- Real-time notifications
+- Subscription-based feature access
+- Business reporting
+- Company-level configuration
+- Modern and scalable user interfaces
+
+---
+
+# 👨‍💻 Project Information
+
+**Project:** InsightFlow
+
+**Type:** Full-Stack SaaS Platform
+
+**Domain:** Business Intelligence & Inventory Management
+
+**Architecture:** Multi-Tenant SaaS
+
+**Frontend:** React + Vite
+
+**Backend:** Django + Django REST Framework
+
+**Real-Time:** Django Channels + WebSockets
+
+**Infrastructure:** Docker + Redis + SMTP
+
+**Analytics/ML:** Pandas + NumPy + SciPy + Scikit-learn
+
+---
+
+# 📄 License
+
+Copyright © 2026 Divy Javiya Prafulbhai.
+
+This project is distributed under the license included in this repository.
+
+See [`LICENSE`](LICENSE) for the complete terms.
