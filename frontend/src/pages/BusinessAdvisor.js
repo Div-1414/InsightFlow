@@ -1,19 +1,21 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, Cell } from 'recharts';
-import './BusinessAdvisor.css'; // We will create this
+import './BusinessAdvisor.css';
 
 const BusinessAdvisor = () => {
   const { API_URL, getCurrencySymbol } = useAuth();
   const { darkMode } = useTheme();
+  const navigate = useNavigate();
   
   const [activeTab, setActiveTab] = useState('briefing');
   const [brief, setBrief] = useState(null);
   const [recommendations, setRecommendations] = useState([]);
   const [healthScore, setHealthScore] = useState(null);
-  const [weeklyReport, setWeeklyReport] = useState(null);
+  const [weeklyReport, setWeeklyReport] = useState(null); // Sprint 19.0 dead code still references this; state kept, API call removed
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   
@@ -32,6 +34,23 @@ const BusinessAdvisor = () => {
   const [chatInput, setChatInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
 
+  // Sprint 19.2 — Decision Support (lazy loaded on tab click)
+  const [decisionData, setDecisionData] = useState(null);
+  const [decisionLoading, setDecisionLoading] = useState(false);
+
+  // Sprint 19.2 â€” "Why This Matters" expandable panel (one open at a time)
+  const [expandedInsightId, setExpandedInsightId] = useState(null);
+
+  // Sprint 19.3 â€” Chat conversation context for follow-up question resolution
+  // Stores context_hint from the most recent AI response. Sent back to the
+  // backend on the next question to resolve follow-up references ("it", "them").
+  // No DB persistence â€” session-only React state.
+  const [conversationContext, setConversationContext] = useState(null);
+
+  // Sprint 19.3 â€” Expandable evidence in chat bubbles (one at a time)
+  const [expandedEvidenceId, setExpandedEvidenceId] = useState(null);
+
+
   const currency = getCurrencySymbol();
 
   const handleSendChatMessage = async (presetText = null) => {
@@ -44,7 +63,16 @@ const BusinessAdvisor = () => {
     setIsTyping(true);
     
     try {
-      const response = await axios.post(`${API_URL}/analytics/advisor/ask_ai/`, { question: textToSend });
+      // Sprint 19.3: pass conversationContext so backend can resolve follow-up references
+      const payload = { question: textToSend };
+      if (conversationContext) {
+        payload.context = conversationContext;
+      }
+      const response = await axios.post(`${API_URL}/analytics/advisor/ask_ai/`, payload);
+      // Sprint 19.3: store context_hint for the next follow-up question
+      if (response.data.context_hint) {
+        setConversationContext(response.data.context_hint);
+      }
       const newAiMsg = {
         id: Date.now() + 1,
         sender: 'ai',
@@ -73,6 +101,7 @@ const BusinessAdvisor = () => {
     }
   };
 
+
   useEffect(() => {
     fetchData();
   // eslint-disable-next-line
@@ -82,16 +111,14 @@ const BusinessAdvisor = () => {
     setLoading(true);
     setError('');
     try {
-      const [briefRes, recsRes, healthRes, weeklyRes] = await Promise.all([
+      const [briefRes, recsRes, healthRes] = await Promise.all([
         axios.get(`${API_URL}/analytics/advisor/daily_brief/`),
         axios.get(`${API_URL}/analytics/advisor/recommendations/`),
         axios.post(`${API_URL}/analytics/health-scores/calculate/`),
-        axios.get(`${API_URL}/analytics/advisor/weekly_report/`)
       ]);
       setBrief(briefRes.data);
       setRecommendations(recsRes.data);
       setHealthScore(healthRes.data);
-      setWeeklyReport(weeklyRes.data);
     } catch (err) {
       console.error('Error fetching advisor data:', err);
       setError('Failed to load AI Business Advisor data. Please check your connection.');
@@ -119,6 +146,30 @@ const BusinessAdvisor = () => {
   // eslint-disable-next-line
   }, [activeTab]);
 
+  // Sprint 19.2 — Decision Support ONLY when user clicks the tab.
+  // Avoids fetching on initial advisor load. Re-fetches if decisionData is null
+  // (first visit) but not on re-visits (result already cached in state).
+  const fetchDecisionSupport = async () => {
+    if (decisionData !== null || decisionLoading) return; // already loaded or in-flight
+    setDecisionLoading(true);
+    try {
+      const res = await axios.get(`${API_URL}/analytics/advisor/decision_support/`);
+      setDecisionData(res.data);
+    } catch (err) {
+      console.error('Decision Support fetch error:', err);
+      setDecisionData({ results: [], has_more: false, has_more_note: null, total_shown: 0 });
+    } finally {
+      setDecisionLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'decisions') {
+      fetchDecisionSupport();
+    }
+  // eslint-disable-next-line
+  }, [activeTab]);
+
   if (loading) {
     return (
       <div className={`advisor-loading-screen ${darkMode ? 'dark' : ''}`}>
@@ -137,28 +188,39 @@ const BusinessAdvisor = () => {
     );
   }
 
-  const risks = recommendations.filter(r => r.type === 'risk');
-  const opportunities = recommendations.filter(r => r.type === 'opportunity');
-  const actions = recommendations.filter(r => r.type === 'action');
-  const strengths = recommendations.filter(r => r.type === 'strength');
+  // Sprint 19.1 â€” sort by priority_score (descending) when available.
+  // Falls back to 0 so pre-existing items without the field still render.
+  const sortByPriority = (arr) =>
+    [...arr].sort((a, b) => (b.priority_score || 0) - (a.priority_score || 0));
+
+  const risks         = sortByPriority(recommendations.filter(r => r.type === 'risk'));
+  const opportunities = sortByPriority(recommendations.filter(r => r.type === 'opportunity'));
+  const actions       = sortByPriority(recommendations.filter(r => r.type === 'action'));
+  const strengths     = recommendations.filter(r => r.type === 'strength');
 
   const renderNav = () => (
-    <div className={`advisor-sidebar ${darkMode ? 'dark' : ''}`}>
+    <div className={`advisor-nav-panel ${darkMode ? 'dark' : ''}`}>
       <div className="sidebar-header">
         <div className="ai-icon-pulse">
           <i className="fas fa-brain"></i>
         </div>
-        <h5>Business Advisor</h5>
+        <div className="d-flex align-items-center justify-content-between w-100">
+          <h5 className="mb-0">Business Advisor</h5>
+          <button
+            className="advisor-help-link"
+            onClick={() => navigate('/company/advisor-guide')}
+            title="AI Advisor User Guide"
+          >
+            <i className="fas fa-question-circle"></i>
+          </button>
+        </div>
       </div>
       <div className="nav flex-column nav-pills">
         <button className={`nav-link ${activeTab === 'briefing' ? 'active' : ''}`} onClick={() => setActiveTab('briefing')}>
           <i className="fas fa-bolt me-2"></i> Executive Briefing
         </button>
-        <button className={`nav-link ${activeTab === 'health' ? 'active' : ''}`} onClick={() => setActiveTab('health')}>
-          <i className="fas fa-heartbeat me-2"></i> Business Health
-        </button>
         <button className={`nav-link ${activeTab === 'actions' ? 'active' : ''}`} onClick={() => setActiveTab('actions')}>
-          <i className="fas fa-check-circle me-2"></i> Today's Actions 
+          <i className="fas fa-check-circle me-2"></i> Today's Actions
           {actions.length > 0 && <span className="badge bg-danger rounded-pill ms-auto">{actions.length}</span>}
         </button>
         <button className={`nav-link ${activeTab === 'opportunities' ? 'active' : ''}`} onClick={() => setActiveTab('opportunities')}>
@@ -169,11 +231,12 @@ const BusinessAdvisor = () => {
           <i className="fas fa-shield-alt me-2"></i> Risk Detection
           {risks.length > 0 && <span className="badge bg-warning rounded-pill ms-auto">{risks.length}</span>}
         </button>
+        <button className={`nav-link ${activeTab === 'decisions' ? 'active' : ''}`} onClick={() => setActiveTab('decisions')}>
+          <i className="fas fa-balance-scale me-2"></i> Decision Support
+          <span className="badge bg-info ms-2" style={{fontSize:'0.65rem'}}>NEW</span>
+        </button>
         <button className={`nav-link ${activeTab === 'whatif' ? 'active' : ''}`} onClick={() => setActiveTab('whatif')}>
           <i className="fas fa-sliders-h me-2"></i> What-If Simulator
-        </button>
-        <button className={`nav-link ${activeTab === 'weekly' ? 'active' : ''}`} onClick={() => setActiveTab('weekly')}>
-          <i className="fas fa-chart-line me-2"></i> Weekly Report
         </button>
         <button className={`nav-link ${activeTab === 'chat' ? 'active' : ''}`} onClick={() => setActiveTab('chat')}>
           <i className="fas fa-comments me-2"></i> Ask AI <span className="badge bg-primary ms-2" style={{fontSize:'0.65rem'}}>BETA</span>
@@ -361,21 +424,26 @@ const BusinessAdvisor = () => {
         <div className="row g-4">
           {opportunities.map(opp => (
             <div className="col-md-6" key={opp.id}>
-              <div className="glass-card opportunity-card h-100">
-                <div className="card-badge bg-success-soft text-success">Opportunity Score: {opp.opportunity_score}/100</div>
-                <h5 className="fw-bold mt-2">{opp.title}</h5>
-                <hr/>
+              <div className="glass-card opp-card h-100 p-4">
+                {/* Header: title left, score badge right â€” no absolute overlap */}
+                <div className="d-flex justify-content-between align-items-flex-start gap-2 mb-3">
+                  <h5 className="fw-bold mb-0 lh-sm">{opp.title}</h5>
+                  <span className="opp-score-badge flex-shrink-0">
+                    <i className="fas fa-star me-1" />
+                    {opp.opportunity_score}/100
+                  </span>
+                </div>
                 <div className="insight-block">
                   <span className="insight-label">Situation</span>
-                  <p>{opp.what_happened}</p>
+                  <p className="mb-0">{opp.what_happened}</p>
                 </div>
                 <div className="insight-block">
                   <span className="insight-label">Financial Impact</span>
-                  <p className="text-success fw-bold">{opp.financial_impact}</p>
+                  <p className="text-success fw-semibold mb-0">{opp.financial_impact}</p>
                 </div>
-                <div className="insight-block">
-                  <span className="insight-label">AI Recommendation</span>
-                  <p className="recommendation-text">{opp.recommendation}</p>
+                <div className="opp-recommendation mt-3">
+                  <span className="insight-label"><i className="fas fa-lightbulb me-1 text-warning" />AI Recommendation</span>
+                  <p className="mb-0">{opp.recommendation}</p>
                 </div>
               </div>
             </div>
@@ -397,28 +465,84 @@ const BusinessAdvisor = () => {
         </div>
       ) : (
         <div className="row g-4">
-          {risks.map(risk => (
-            <div className="col-md-6" key={risk.id}>
-              <div className="glass-card risk-card h-100 border-top border-danger border-4">
-                <div className="d-flex justify-content-between align-items-center mb-3">
-                  <h5 className="fw-bold mb-0">{risk.title}</h5>
-                  <span className={`badge bg-${risk.severity === 'critical' ? 'danger' : 'warning'}`}>{risk.severity.toUpperCase()}</span>
-                </div>
-                <div className="insight-block">
-                  <span className="insight-label">Why it happened</span>
-                  <p>{risk.why_happened}</p>
-                </div>
-                <div className="insight-block">
-                  <span className="insight-label">Business Impact</span>
-                  <p className="text-danger fw-bold">{risk.business_impact}</p>
-                </div>
-                <div className="insight-block bg-danger-soft p-3 rounded">
-                  <span className="insight-label text-danger">Recommended Solution</span>
-                  <p className="mb-0 fw-bold">{risk.recommendation}</p>
+          {risks.map(risk => {
+            const hasEvidence = risk.evidence && risk.evidence.length > 0;
+            const isExpanded  = expandedInsightId === risk.id;
+            return (
+              <div className="col-md-6" key={risk.id}>
+                <div className={`glass-card risk-card h-100 p-4 risk-${risk.severity || risk.priority || 'medium'}`}>
+                  {/* Header row: title + badges */}
+                  <div className="d-flex justify-content-between align-items-flex-start gap-2 mb-3">
+                    <h5 className="fw-bold mb-0 lh-sm">{risk.title}</h5>
+                    <div className="d-flex align-items-center gap-2 flex-shrink-0">
+                      {risk.priority_score !== undefined && (
+                        <span className="risk-score-badge" title="Priority Score (0-100)">
+                          {risk.priority_score}/100
+                        </span>
+                      )}
+                      <span className={`risk-severity-badge severity-${risk.severity || risk.priority || 'medium'}`}>
+                        {(risk.severity || risk.priority || 'medium').toUpperCase()}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="insight-block">
+                    <span className="insight-label">Why it happened</span>
+                    <p className="mb-0">{risk.why_happened}</p>
+                  </div>
+                  <div className="insight-block">
+                    <span className="insight-label">Business Impact</span>
+                    <p className="risk-impact-text mb-0">{risk.business_impact}</p>
+                  </div>
+                  <div className="risk-recommendation mt-3">
+                    <span className="insight-label">
+                      <i className="fas fa-shield-alt me-1" />Recommended Solution
+                    </span>
+                    <p className="mb-0">{risk.recommendation}</p>
+                  </div>
+
+                  {/* Sprint 19.2 â€” "Why This Matters" expandable panel */}
+                  {hasEvidence && (
+                    <div className="why-panel-wrapper mt-3">
+                      <button
+                        className="why-toggle-btn"
+                        onClick={() => setExpandedInsightId(isExpanded ? null : risk.id)}
+                        aria-expanded={isExpanded}
+                      >
+                        <i className={`fas fa-chevron-${isExpanded ? 'down' : 'right'} me-1`} style={{fontSize:'0.75rem'}}></i>
+                        Why This Matters â€” Evidence & Reasoning
+                      </button>
+                      {isExpanded && (
+                        <div className="why-panel">
+                          <div className="evidence-grid">
+                            {risk.evidence.map((ev, idx) => (
+                              <div className="evidence-item" key={idx}>
+                                <div className="evidence-value">
+                                  {typeof ev.value === 'number' ? ev.value.toLocaleString() : ev.value}
+                                </div>
+                                {ev.unit && <div className="evidence-unit">{ev.unit}</div>}
+                                <div className="evidence-label">{ev.label}</div>
+                              </div>
+                            ))}
+                          </div>
+                          {risk.reasoning && (
+                            <p className="why-reasoning mt-3 mb-2">{risk.reasoning}</p>
+                          )}
+                          {risk.confidence_label && (
+                            <span className={`confidence-pill confidence-${risk.confidence_label.toLowerCase()}`}>
+                              <i className="fas fa-chart-line me-1"></i>
+                              Confidence: {risk.confidence_label}
+                              {risk.confidence !== undefined && ` (${Math.round(risk.confidence * 100)}%)`}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
@@ -750,19 +874,32 @@ const BusinessAdvisor = () => {
 
   const renderChat = () => {
     const handleActionClick = (action) => {
-      // Just map action to tabs if applicable, else ignore
-      if (['briefing', 'health', 'opportunities', 'risks', 'whatif', 'weekly'].includes(action)) {
+      if (['briefing', 'health', 'opportunities', 'risks', 'whatif', 'weekly', 'decisions'].includes(action)) {
         setActiveTab(action);
       }
+    };
+
+    const REASONING_TYPE_LABELS = {
+      factual:       { label: 'Factual',       cls: 'reasoning-tag-factual' },
+      comparative:   { label: 'Comparative',   cls: 'reasoning-tag-comparative' },
+      investigative: { label: 'Investigative', cls: 'reasoning-tag-investigative' },
     };
 
     return (
       <div className="advisor-section fade-in h-100 d-flex flex-column">
         <div className="d-flex justify-content-between align-items-end mb-4 border-bottom pb-3">
           <div>
-            <h2 className="fw-bold mb-1"><i className="fas fa-comment-dots text-primary me-2"></i>AI Business Assistant</h2>
-            <p className="text-muted mb-0">Ask questions using natural language. Analyzes 100% real business data.</p>
+            <h2 className="fw-bold mb-1"><i className="fas fa-comment-dots text-primary me-2"></i>Ask AI</h2>
+            <p className="text-muted mb-0">Ask a question and I will investigate your real business data.</p>
           </div>
+          {/* Sprint 19.3 â€” User Guide link */}
+          <button
+            className="btn btn-sm btn-outline-secondary rounded-pill px-3 py-1 shadow-sm"
+            onClick={() => navigate('/company/advisor-guide')}
+            title="Open AI Advisor User Guide"
+          >
+            <i className="fas fa-book-open me-1"></i> Guide
+          </button>
         </div>
         
         <div className="glass-card flex-grow-1 d-flex flex-column shadow-sm overflow-hidden" style={{ minHeight: '650px' }}>
@@ -788,8 +925,15 @@ const BusinessAdvisor = () => {
                           <p className="mb-0 fs-5 text-dark">{msg.text}</p>
                         ) : (
                           <>
-                            {/* Structured Response */}
-                            <h5 className="fw-bold text-dark mb-3 pb-2 border-bottom">{msg.data.short_answer}</h5>
+                            {/* Reasoning type tag + short answer */}
+                            <div className="d-flex align-items-start gap-2 mb-3 pb-2 border-bottom flex-wrap">
+                              <h5 className="fw-bold text-dark mb-0 flex-grow-1">{msg.data.short_answer}</h5>
+                              {msg.data.reasoning_type && REASONING_TYPE_LABELS[msg.data.reasoning_type] && (
+                                <span className={`reasoning-tag ${REASONING_TYPE_LABELS[msg.data.reasoning_type].cls}`}>
+                                  {REASONING_TYPE_LABELS[msg.data.reasoning_type].label}
+                                </span>
+                              )}
+                            </div>
                             <p className="text-muted mb-4" style={{lineHeight: '1.6'}}>{msg.data.explanation}</p>
                             
                             {/* Numbers / Badges */}
@@ -801,6 +945,30 @@ const BusinessAdvisor = () => {
                                     <div className="fw-bold fs-4 text-primary">{num.value}</div>
                                   </div>
                                 ))}
+                              </div>
+                            )}
+
+                            {/* Sprint 19.3 â€” Evidence expandable section */}
+                            {msg.data.evidence && msg.data.evidence.length > 0 && (
+                              <div className="chat-evidence-wrapper mb-4">
+                                <button
+                                  className="chat-evidence-toggle"
+                                  onClick={() => setExpandedEvidenceId(expandedEvidenceId === msg.id ? null : msg.id)}
+                                >
+                                  <i className={`fas fa-chevron-${expandedEvidenceId === msg.id ? 'up' : 'down'} me-2`}></i>
+                                  {expandedEvidenceId === msg.id ? 'Hide' : 'Show'} Data Evidence ({msg.data.evidence.length} item{msg.data.evidence.length !== 1 ? 's' : ''})
+                                </button>
+                                {expandedEvidenceId === msg.id && (
+                                  <div className="chat-evidence-list">
+                                    {msg.data.evidence.map((ev, i) => (
+                                      <div key={i} className="chat-evidence-item">
+                                        <div className="cev-label">{ev.label}</div>
+                                        <div className="cev-value">{ev.value}</div>
+                                        {ev.detail && <div className="cev-detail">{ev.detail}</div>}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
                               </div>
                             )}
                             
@@ -884,13 +1052,15 @@ const BusinessAdvisor = () => {
           
           {/* Chat Input Area */}
           <div className="chat-input-area p-4 border-top bg-white">
+            {/* Sprint 19.3 â€” Updated suggested prompts (removed "Growth Opportunities" â†’ investigation questions) */}
             {chatMessages.length <= 1 && (
               <div className="suggested-prompts mb-3 d-flex gap-2 overflow-auto pb-2">
-                <button onClick={() => handleSendChatMessage("Show today's sales")} className="btn btn-sm btn-outline-secondary rounded-pill shadow-sm bg-white">Sales Summary</button>
-                <button onClick={() => handleSendChatMessage("Show business health")} className="btn btn-sm btn-outline-secondary rounded-pill shadow-sm bg-white">Business Health</button>
-                <button onClick={() => handleSendChatMessage("Which products are low in stock?")} className="btn btn-sm btn-outline-secondary rounded-pill shadow-sm bg-white">Inventory Status</button>
-                <button onClick={() => handleSendChatMessage("Which products sell the most?")} className="btn btn-sm btn-outline-secondary rounded-pill shadow-sm bg-white">Top Products</button>
-                <button onClick={() => handleSendChatMessage("What opportunities exist?")} className="btn btn-sm btn-outline-secondary rounded-pill shadow-sm bg-white">Growth Opportunities</button>
+                <button onClick={() => handleSendChatMessage("Why did sales change?")} className="btn btn-sm btn-outline-secondary rounded-pill shadow-sm bg-white text-nowrap">Why did sales change?</button>
+                <button onClick={() => handleSendChatMessage("Show today's sales")} className="btn btn-sm btn-outline-secondary rounded-pill shadow-sm bg-white text-nowrap">Today's Sales</button>
+                <button onClick={() => handleSendChatMessage("Which products generate the most revenue?")} className="btn btn-sm btn-outline-secondary rounded-pill shadow-sm bg-white text-nowrap">Top Products</button>
+                <button onClick={() => handleSendChatMessage("Which customers generate the most revenue?")} className="btn btn-sm btn-outline-secondary rounded-pill shadow-sm bg-white text-nowrap">Top Customers</button>
+                <button onClick={() => handleSendChatMessage("Which products are overstocked?")} className="btn btn-sm btn-outline-secondary rounded-pill shadow-sm bg-white text-nowrap">Overstocked?</button>
+                <button onClick={() => handleSendChatMessage("Which suppliers have pending POs?")} className="btn btn-sm btn-outline-secondary rounded-pill shadow-sm bg-white text-nowrap">Pending POs</button>
               </div>
             )}
             <div className="input-group shadow-sm rounded-pill overflow-hidden border">
@@ -910,31 +1080,209 @@ const BusinessAdvisor = () => {
                 Send <i className="fas fa-paper-plane"></i>
               </button>
             </div>
-            <p className="text-center text-muted small mt-2 mb-0">AI Assistant uses your live InsightFlow data. It does not use external models.</p>
+            <p className="text-center text-muted small mt-2 mb-0">Ask AI uses your live InsightFlow data. It does not use external AI models.</p>
           </div>
         </div>
       </div>
     );
   };
 
+  // ---------------------------------------------------------------------------
+  // Sprint 19.2 — Decision Support — Reorder Advisor
+  // ---------------------------------------------------------------------------
+  const decisionBadgeClass = {
+    reorder:          'decision-badge-reorder',
+
+    review_po:        'decision-badge-review',
+    po_covers:        'decision-badge-covered',
+    insufficient_data:'decision-badge-insufficient',
+    no_action:        'decision-badge-ok',
+  };
+
+  const renderDecisionSupport = () => {
+    if (decisionLoading) {
+      return (
+        <div className="advisor-section fade-in text-center py-5">
+          <div className="spinner-border text-primary" role="status" style={{width:'2.5rem', height:'2.5rem'}}></div>
+          <p className="mt-3 text-muted">Analysing inventory and purchase ordersâ€¦</p>
+        </div>
+      );
+    }
+
+    const results     = decisionData?.results || [];
+    const hasMore     = decisionData?.has_more || false;
+    const hasMoreNote = decisionData?.has_more_note || null;
+
+    return (
+      <div className="advisor-section fade-in">
+        <h2 className="section-title">
+          <i className="fas fa-balance-scale me-2"></i>Decision Support — Reorder Advisor
+        </h2>
+        <p className="text-muted mb-4" style={{maxWidth:'700px'}}>
+          Deterministic reorder recommendations based on current stock, observed demand, and pending
+          Purchase Orders.{' '}
+          <strong>Note:</strong> Lead-time data is unavailable in this system. Reorder points use your
+          configured reorder level as the trigger.
+        </p>
+
+        {results.length === 0 ? (
+          <div className="glass-card text-center p-5">
+            <i className="fas fa-check-circle text-success" style={{fontSize:'3rem'}}></i>
+            <h4 className="mt-3">All Clear</h4>
+            <p className="text-muted">
+              {decisionData === null
+                ? 'Loading Decision Support data…'
+                : 'All products appear to be in a healthy position. No immediate reorder action required.'}
+            </p>
+          </div>
+        ) : (
+          <>
+            {hasMore && hasMoreNote && (
+              <div className="alert alert-info py-2 px-3 mb-3" style={{fontSize:'0.88rem'}}>
+                <i className="fas fa-info-circle me-2"></i>{hasMoreNote}
+              </div>
+            )}
+            <div className="row g-3">
+              {results.map((item) => {
+                const badgeClass = decisionBadgeClass[item.decision] || 'decision-badge-ok';
+                const isExp = expandedInsightId === `ds_${item.product_id}`;
+                const hasEv = item.evidence && item.evidence.length > 0;
+                return (
+                  <div className="col-lg-6" key={item.product_id}>
+                    <div className={`glass-card decision-card p-4 h-100 decision-${item.decision}`}>
+                      {/* Header */}
+                      <div className="d-flex justify-content-between align-items-start gap-2 mb-3">
+                        <div>
+                          <h5 className="fw-bold mb-0">{item.product_name}</h5>
+                          {item.sku && <small className="text-muted">{item.sku}</small>}
+                        </div>
+                        <span className={`decision-badge ${badgeClass}`}>
+                          {item.decision_label}
+                        </span>
+                      </div>
+
+                      {/* Key metrics row */}
+                      <div className="decision-metrics-row">
+                        <div className="decision-metric">
+                          <span className="dm-value">{item.current_stock ?? 'â€”'}</span>
+                          <span className="dm-label">Current Stock</span>
+                        </div>
+                        <div className="decision-metric">
+                          <span className="dm-value">
+                            {item.avg_daily_demand != null ? item.avg_daily_demand : 'â€”'}
+                          </span>
+                          <span className="dm-label">Daily Demand</span>
+                        </div>
+                        <div className="decision-metric">
+                          <span className="dm-value">
+                            {item.days_of_stock != null ? Math.round(item.days_of_stock) : 'âˆž'}
+                          </span>
+                          <span className="dm-label">Days of Stock</span>
+                        </div>
+                        {item.pending_po_qty != null && (
+                          <div className="decision-metric">
+                            <span className="dm-value">{item.pending_po_qty}</span>
+                            <span className="dm-label">Pending PO</span>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Reason */}
+                      <p className="decision-reason mt-3 mb-2">{item.decision_reason}</p>
+
+                      {/* PO expected date info */}
+                      {item.pending_po_expected_date && (
+                        <div className="decision-po-note">
+                          <i className="fas fa-calendar-check me-1"></i>
+                          PO Expected:{' '}
+                          <strong>
+                            {item.pending_po_expected_date === 'Delivery date unconfirmed'
+                              ? <span className="text-warning">{item.pending_po_expected_date}</span>
+                              : item.pending_po_expected_date}
+                          </strong>
+                        </div>
+                      )}
+
+                      {/* Suggested qty */}
+                      {item.suggested_reorder_qty != null && (
+                        <div className="decision-suggested mt-2">
+                          <i className="fas fa-plus-circle me-1 text-primary"></i>
+                          Suggested Reorder: <strong>{item.suggested_reorder_qty} units</strong>
+                          {item.max_stock_level_note && (
+                            <small className="text-muted d-block mt-1">âš  {item.max_stock_level_note}</small>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Lead time note */}
+                      <div className="decision-lead-note mt-2">
+                        <i className="fas fa-exclamation-triangle me-1 text-muted"></i>
+                        <small className="text-muted">{item.reorder_point_note}</small>
+                      </div>
+
+                      {/* Evidence toggle */}
+                      {hasEv && (
+                        <div className="why-panel-wrapper mt-3">
+                          <button
+                            className="why-toggle-btn"
+                            onClick={() => setExpandedInsightId(isExp ? null : `ds_${item.product_id}`)}
+                            aria-expanded={isExp}
+                          >
+                            <i className={`fas fa-chevron-${isExp ? 'down' : 'right'} me-1`} style={{fontSize:'0.75rem'}}></i>
+                            View Supporting Data
+                          </button>
+                          {isExp && (
+                            <div className="why-panel">
+                              <div className="evidence-grid">
+                                {item.evidence.map((ev, idx) => (
+                                  <div className="evidence-item" key={idx}>
+                                    <div className="evidence-value">
+                                      {typeof ev.value === 'number' ? ev.value.toLocaleString() : ev.value}
+                                    </div>
+                                    {ev.unit && <div className="evidence-unit">{ev.unit}</div>}
+                                    <div className="evidence-label">{ev.label}</div>
+                                  </div>
+                                ))}
+                              </div>
+                              {item.confidence_label && (
+                                <span className={`confidence-pill confidence-${item.confidence_label.toLowerCase()} mt-3`}>
+                                  <i className="fas fa-chart-line me-1"></i>
+                                  Confidence: {item.confidence_label}
+                                  {item.confidence !== undefined && ` (${Math.round(item.confidence * 100)}%)`}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+      </div>
+    );
+  };
+
   const renderContent = () => {
     switch (activeTab) {
-      case 'briefing': return renderBriefing();
-      case 'health': return renderHealthScore();
-      case 'actions': return renderActionCenter();
+      case 'briefing':   return renderBriefing();
+      case 'actions':    return renderActionCenter();
       case 'opportunities': return renderOpportunities();
-      case 'risks': return renderRisks();
-      case 'whatif': return renderWhatIf();
-      case 'weekly': return renderWeeklyReport();
-      case 'chat': return renderChat();
-      default: return renderBriefing();
+      case 'risks':      return renderRisks();
+      case 'decisions':  return renderDecisionSupport();
+      case 'whatif':     return renderWhatIf();
+      case 'chat':       return renderChat();
+      default:           return renderBriefing();
     }
   };
 
   return (
-    <div className={`advisor-layout ${darkMode ? 'dark-mode' : 'light-mode'}`}>
+    <div className={`advisor-workspace ${darkMode ? 'dark-mode' : 'light-mode'}`}>
       {renderNav()}
-      <div className="advisor-main-content p-4 p-md-5">
+      <div className="advisor-content-panel">
         {renderContent()}
       </div>
     </div>

@@ -2576,6 +2576,23 @@ class AIBusinessAdvisorViewSet(viewsets.ViewSet):
         except Exception:
             pass
 
+        # Sprint 19.1 — Cross-Module Reasoning augmentation
+        # Runs AFTER all legacy checks so it cannot break existing results.
+        try:
+            from analytics.services.advisor_engine import (
+                AdvisorReasoningEngine, build_company_context, apply_priority_scores
+            )
+            context = build_company_context(company)
+            engine = AdvisorReasoningEngine(company=company, context=context)
+            cross_module_insights = engine.generate()
+            recommendations = recommendations + cross_module_insights
+            # Apply priority_score to all insights (additive; does not overwrite
+            # legacy priority strings on pre-existing items).
+            recommendations = apply_priority_scores(recommendations, context)
+        except Exception:
+            # Engine failure must never crash the existing Advisor API.
+            pass
+
         return recommendations
 
     @action(detail=False, methods=['get'])
@@ -2665,11 +2682,58 @@ class AIBusinessAdvisorViewSet(viewsets.ViewSet):
         company = request.user.company
         recs = self._generate_dynamic_recommendations(company)
         return Response(recs)
-        
+
+    @action(detail=False, methods=['get'])
+    def decision_support(self, request):
+        """
+        Sprint 19.2 — Decision Support / Reorder Advisor.
+        Returns up to 10 product decision records for products requiring attention.
+        All queries are tenant-isolated to request.user.company.
+        A failure in this engine does NOT affect the existing recommendations endpoint.
+        """
+        company = request.user.company
+        try:
+            from analytics.services.advisor_engine import (
+                ReorderAdvisorEngine, build_company_context, calculate_priority_score
+            )
+            context  = build_company_context(company)
+            engine   = ReorderAdvisorEngine(company=company, context=context)
+            decisions = engine.generate()
+
+            # Apply priority scoring using the existing Sprint 19.1 priority engine
+            for item in decisions:
+                score_input = {
+                    '_score_financial_value':    item.pop('_score_financial_value', 0),
+                    '_score_days_to_impact':     item.pop('_score_days_to_impact', 30),
+                    '_score_affected_customers': 0,
+                    '_score_product_revenue_share': 0,
+                    '_score_data_days':          context['data_days'],
+                }
+                item['priority_score'] = calculate_priority_score({**item, **score_input}, context)
+
+            # Re-sort by priority_score descending after scoring
+            decisions.sort(key=lambda d: d.get('priority_score', 0), reverse=True)
+
+            has_more = len(decisions) >= ReorderAdvisorEngine.MAX_RESULTS
+            return Response({
+                'results':   decisions,
+                'has_more':  has_more,
+                'has_more_note': (
+                    'Showing the 10 highest-priority items. Additional items may require attention.'
+                    if has_more else None
+                ),
+                'total_shown': len(decisions),
+            })
+        except Exception as exc:
+            # Never let decision_support crash the Advisor page
+            import logging
+            logging.getLogger(__name__).exception('decision_support error: %s', exc)
+            return Response({'results': [], 'has_more': False, 'has_more_note': None, 'total_shown': 0})
+
     @action(detail=True, methods=['post'])
     def dismiss_recommendation(self, request, pk=None):
         return Response({'status': 'dismissed'})
-        
+
     @action(detail=False, methods=['post'])
     def what_if_analysis(self, request):
         company = request.user.company
@@ -3003,6 +3067,24 @@ class AIBusinessAdvisorViewSet(viewsets.ViewSet):
         return Response(report)
 
 
+    # ===========================================================================
+    # Sprint 19.3 — Ask AI: Conversational Business Investigation Engine
+    #
+    # Architecture:
+    #   USER QUESTION + optional context_hint (previous turn)
+    #     → CONTEXT SECURITY VALIDATION
+    #     → INTENT DETECTION (regex priority cascade — no LLM)
+    #     → CONTEXT RESOLUTION (pronoun/reference resolution)
+    #     → TARGETED DB QUERIES (only what the intent needs)
+    #     → DETERMINISTIC CALCULATION (never guess numbers)
+    #     → EVIDENCE BUILDING (facts from DB only)
+    #     → STRUCTURED RESPONSE (backward-compatible + additive fields)
+    #
+    # Valid Sale status for calculations: 'completed' only
+    # Valid PO statuses for "open/pending": 'draft', 'pending'
+    # Timezone: UTC (USE_TZ=True, TIME_ZONE='UTC')
+    # Inventory value: Product.cost_price * quantity_in_stock
+    # ===========================================================================
     @action(detail=False, methods=['post'])
     def ask_ai(self, request):
         import logging
@@ -3012,336 +3094,781 @@ class AIBusinessAdvisorViewSet(viewsets.ViewSet):
         from datetime import timedelta
         from django.db.models import Sum, Count, F
         from sales.models import Sale, SaleItem, Customer
-        from inventory.models import Product, StockMovement
-        from analytics.models import BusinessHealthScore
+        from inventory.models import Product, PurchaseOrder, PurchaseOrderItem, Supplier
 
         logger = logging.getLogger(__name__)
-        company = request.user.company
-        question = request.data.get('question', '').strip()
-        q_lower = question.lower()
-        
-        today = timezone.now().date()
-        this_week_start = today - timedelta(days=today.weekday())
+        company = request.user.company   # TENANT — never override from client
 
+        question = request.data.get('question', '').strip()
+        if not question:
+            return Response(_validate_response({
+                'question': '',
+                'short_answer': 'Please type a question.',
+                'explanation': 'Ask AI needs a question to investigate your business data.',
+                'numbers': [], 'evidence': [], 'reasoning_type': 'factual',
+                'recommendation': '', 'source': 'Ask AI', 'confidence': 'N/A',
+                'context_hint': None, 'suggested_actions': [],
+                'follow_up_suggestions': [
+                    'Why did sales change?', 'Which products are overstocked?',
+                    'Which customers generate the most revenue?',
+                ],
+            }))
+
+        q_lower = question.lower()
+        now = timezone.now()
+        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        today_end   = now.replace(hour=23, minute=59, second=59, microsecond=999999)
+
+        # --- Context security: only safe string fields from client ---
+        raw_ctx = request.data.get('context') or {}
+        ALLOWED_CTX_KEYS = {'intent', 'subject', 'period', 'entity'}
+        ctx = {
+            k: str(v)[:120]
+            for k, v in raw_ctx.items()
+            if k in ALLOWED_CTX_KEYS and isinstance(v, str)
+        }
+        prev_intent  = ctx.get('intent', '')
+        prev_subject = ctx.get('subject', '')
+
+        # --- Shared helpers ---
         def _validate_response(res):
-            required = ['question', 'short_answer', 'explanation', 'recommendation', 'source', 'confidence']
-            for req in required:
+            for req in ['question', 'short_answer', 'explanation', 'recommendation', 'source', 'confidence']:
                 if req not in res:
-                    logger.error(f"Missing required field in Ask AI response: {req}")
-                    res[req] = "N/A"
-            if 'numbers' not in res:
-                res['numbers'] = []
-            if 'suggested_actions' not in res:
-                res['suggested_actions'] = []
-            if 'follow_up_suggestions' not in res:
-                res['follow_up_suggestions'] = []
+                    res[req] = 'N/A'
+            res.setdefault('numbers', [])
+            res.setdefault('evidence', [])
+            res.setdefault('reasoning_type', 'factual')
+            res.setdefault('context_hint', None)
+            res.setdefault('suggested_actions', [])
+            res.setdefault('follow_up_suggestions', [])
             return res
 
-        try:
-            # 1. Sales / Revenue
-            if re.search(r'\b(sale|sales|revenue|profit|sell|sold|money)\b', q_lower):
-                if re.search(r'\b(today)\b', q_lower):
-                    sales = Sale.objects.filter(company=company, sale_date__date=today)
-                    cnt = sales.count()
-                    if cnt == 0:
-                        return Response(_validate_response({
-                            "question": question,
-                            "short_answer": "There are no sales recorded for today yet.",
-                            "explanation": "Your business has not logged any transactions today. Check back later once sales start coming in.",
-                            "recommendation": "Ensure your sales channels are active and syncing properly.",
-                            "source": "Sales Module",
-                            "confidence": "98%",
-                            "suggested_actions": [{"label": "View Dashboard", "action": "dashboard"}],
-                            "follow_up_suggestions": ["Show weekly trend", "Which products sell the most?"]
-                        }))
-                    
-                    agg = sales.aggregate(rev=Sum('grand_total'))
-                    rev = agg['rev'] or 0
-                    
-                    return Response(_validate_response({
-                        "question": question,
-                        "short_answer": f"Today's revenue is ₹{float(rev):,.2f} from {cnt} sales.",
-                        "explanation": "Today's sales are generated from your logged transactions.",
-                        "numbers": [
-                            {"label": "Revenue", "value": f"₹{float(rev):,.0f}"},
-                            {"label": "Total Sales", "value": str(cnt)}
-                        ],
-                        "recommendation": "Review the top-selling items today.",
-                        "source": "Analytics Module",
-                        "confidence": "95%",
-                        "suggested_actions": [{"label": "Open Analytics", "action": "analytics"}],
-                        "follow_up_suggestions": ["Compare with yesterday", "Show top products"]
-                    }))
-                
-                elif re.search(r'\b(week|weekly)\b', q_lower):
-                    sales = Sale.objects.filter(company=company, sale_date__date__gte=this_week_start)
-                    cnt = sales.count()
-                    if cnt == 0:
-                        return Response(_validate_response({
-                            "question": question,
-                            "short_answer": "There is currently insufficient business data to answer this question accurately.",
-                            "explanation": "No sales have been logged this week yet.",
-                            "recommendation": "Log recent sales to see weekly trends.",
-                            "source": "Analytics Module",
-                            "confidence": "99%",
-                            "suggested_actions": [{"label": "View Dashboard", "action": "dashboard"}],
-                            "follow_up_suggestions": ["Show top products"]
-                        }))
-                        
-                    agg = sales.aggregate(rev=Sum('grand_total'))
-                    rev = agg['rev'] or 0
-                    
-                    return Response(_validate_response({
-                        "question": question,
-                        "short_answer": f"This week's revenue is ₹{float(rev):,.2f}.",
-                        "explanation": "Weekly sales show your performance since Monday.",
-                        "numbers": [
-                            {"label": "Weekly Revenue", "value": f"₹{float(rev):,.0f}"},
-                            {"label": "Orders", "value": str(cnt)}
-                        ],
-                        "recommendation": "Prepare for the weekend rush by ensuring fast-moving items are well-stocked.",
-                        "source": "Weekly Report",
-                        "confidence": "94%",
-                        "suggested_actions": [{"label": "Open Weekly Report", "action": "advisor"}],
-                        "follow_up_suggestions": ["Show today's sales", "Which products are low in stock?"]
-                    }))
-                    
-                else:
-                    sales = Sale.objects.filter(company=company)
-                    cnt = sales.count()
-                    if cnt == 0:
-                        return Response(_validate_response({
-                            "question": question,
-                            "short_answer": "There is currently insufficient business data to answer this question accurately.",
-                            "explanation": "Continue using InsightFlow and logging your sales data.",
-                            "recommendation": "Start importing or logging your sales records.",
-                            "source": "Analytics Module",
-                            "confidence": "99%",
-                            "suggested_actions": [{"label": "Import Sales", "action": "dashboard"}],
-                            "follow_up_suggestions": []
-                        }))
-                        
-                    agg = sales.aggregate(rev=Sum('grand_total'))
-                    rev = agg['rev'] or 0
-                    
-                    return Response(_validate_response({
-                        "question": question,
-                        "short_answer": f"Your total recorded revenue is ₹{float(rev):,.2f}.",
-                        "explanation": "This represents the lifetime revenue generated across all your logged transactions.",
-                        "numbers": [
-                            {"label": "Lifetime Revenue", "value": f"₹{float(rev):,.0f}"},
-                            {"label": "Total Orders", "value": str(cnt)}
-                        ],
-                        "recommendation": "Focus on customer retention and upselling to increase your average order value.",
-                        "source": "Dashboard",
-                        "confidence": "98%",
-                        "suggested_actions": [{"label": "View Analytics", "action": "analytics"}],
-                        "follow_up_suggestions": ["Show today's sales", "Which products sell the most?"]
-                    }))
-                    
-            # 2. Inventory / Products
-            elif re.search(r'\b(product|products|inventory|stock|restock|category)\b', q_lower):
-                if re.search(r'\b(low|empty|restock)\b', q_lower):
-                    prods = Product.objects.filter(company=company, quantity_in_stock__lte=F('reorder_level'))
-                    cnt = prods.count()
-                    if cnt == 0:
-                        return Response(_validate_response({
-                            "question": question,
-                            "short_answer": "All your products are currently well-stocked.",
-                            "explanation": "No products are currently at or below their assigned reorder levels.",
-                            "numbers": [{"label": "Low Stock Items", "value": "0"}],
-                            "recommendation": "Continue monitoring inventory.",
-                            "source": "Inventory Module",
-                            "confidence": "97%",
-                            "suggested_actions": [{"label": "Open Inventory", "action": "inventory"}],
-                            "follow_up_suggestions": ["Which products sell the most?", "Show business health"]
-                        }))
-                    
-                    return Response(_validate_response({
-                        "question": question,
-                        "short_answer": f"You currently have {cnt} products running low on stock.",
-                        "explanation": "Inventory for these items has fallen below their safe reorder thresholds.",
-                        "numbers": [
-                            {"label": "Low Stock Items", "value": str(cnt)},
-                            {"label": "Risk Level", "value": "High"}
-                        ],
-                        "recommendation": "Reorder the critical items immediately to prevent out-of-stock scenarios.",
-                        "source": "Inventory Module",
-                        "confidence": "96%",
-                        "suggested_actions": [{"label": "Restock Products", "action": "inventory"}],
-                        "follow_up_suggestions": ["Which products sell the most?", "Show today's sales"]
-                    }))
-                    
-                else:
-                    top_sales = StockMovement.objects.filter(company=company, movement_type='out').values('product').annotate(total=Sum('quantity')).order_by('-total')[:3]
-                    if not top_sales.exists():
-                         return Response(_validate_response({
-                            "question": question,
-                            "short_answer": "There is currently insufficient business data to answer this question accurately.",
-                            "explanation": "Ensure you are actively tracking product sales.",
-                            "recommendation": "Import or log your inventory and sales data.",
-                            "source": "Inventory Module",
-                            "confidence": "99%",
-                            "suggested_actions": [{"label": "View Products", "action": "inventory"}],
-                            "follow_up_suggestions": []
-                        }))
-                    
-                    prods = []
-                    for ts in top_sales:
-                        try:
-                            prods.append(Product.objects.get(id=ts['product']))
-                        except Product.DoesNotExist:
-                            pass
-                            
-                    if not prods:
-                         return Response(_validate_response({
-                            "question": question,
-                            "short_answer": "There is currently insufficient business data to answer this question accurately.",
-                            "explanation": "No top products could be identified.",
-                            "recommendation": "Ensure you are actively tracking product sales.",
-                            "source": "Inventory Module",
-                            "confidence": "99%",
-                            "suggested_actions": [{"label": "View Products", "action": "inventory"}],
-                            "follow_up_suggestions": []
-                        }))
+        def _fmt_currency(val):
+            return f'\u20b9{float(val):,.0f}'
 
-                    names = [p.name for p in prods]
-                    return Response(_validate_response({
-                        "question": question,
-                        "short_answer": f"Your top-selling product is {names[0]}.",
-                        "explanation": "These top products consistently drive your sales volume.",
-                        "numbers": [
-                            {"label": "Top Product", "value": names[0][:15]},
-                            {"label": "#2 Product", "value": (names[1][:15] if len(names)>1 else 'N/A')}
-                        ],
-                        "recommendation": "Ensure optimal stock levels for your top performers.",
-                        "source": "Analytics Module",
-                        "confidence": "94%",
-                        "suggested_actions": [{"label": "View Analytics", "action": "analytics"}],
-                        "follow_up_suggestions": ["Which products are low in stock?", "How can I increase revenue?"]
-                    }))
-            
-            # 3. Business Health
-            elif re.search(r'\b(health|healthy|score|performance)\b', q_lower) and not re.search(r'\b(risk|risks|opportunities|opportunity)\b', q_lower):
-                health_score = BusinessHealthScore.objects.filter(company=company).order_by('-calculated_at').first()
-                if not health_score:
-                     return Response(_validate_response({
-                        "question": question,
-                        "short_answer": "There is currently insufficient business data to calculate your health score.",
-                        "explanation": "We need more sales and inventory data to accurately assess your business health.",
-                        "recommendation": "Continue using the platform to generate enough data.",
-                        "source": "Business Health",
-                        "confidence": "99%",
-                        "suggested_actions": [{"label": "View Dashboard", "action": "dashboard"}],
-                        "follow_up_suggestions": ["Show today's sales"]
-                    }))
-                     
-                status_label = "Stable"
-                if health_score.score >= 80:
-                    status_label = "Excellent"
-                elif health_score.score < 50:
-                    status_label = "Needs Attention"
-                    
+        def _pct_change(new_val, old_val):
+            if old_val == 0:
+                return None
+            return round(((float(new_val) - float(old_val)) / float(old_val)) * 100, 1)
+
+        def _data_confidence(sale_count, data_days):
+            if data_days >= 30 and sale_count >= 10:
+                return 'High (30+ days, 10+ sales)'
+            if data_days >= 14 or sale_count >= 5:
+                return 'Medium (limited history)'
+            return 'Low (insufficient history for reliable analysis)'
+
+        def _no_data(q, extra_note=''):
+            return Response(_validate_response({
+                'question': q,
+                'short_answer': 'Not enough data to answer this question reliably.',
+                'explanation': 'Ask AI needs recorded business activity to investigate this question. ' + extra_note,
+                'numbers': [], 'evidence': [], 'reasoning_type': 'factual',
+                'recommendation': 'Record sales, inventory, and purchase activity to unlock insights.',
+                'source': 'Ask AI', 'confidence': 'Low',
+                'context_hint': None, 'suggested_actions': [],
+                'follow_up_suggestions': ["Show today's sales", 'Which products are low in stock?'],
+            }))
+
+        # --- Intent detection patterns ---
+        WHY_SALES_PAT      = r'\bwhy\b.*(sale|sales|revenue|sold|decr|drop|fell|fall|change|less|lower|incr|higher|more)'
+        WHY_INVENTORY_PAT  = r'\bwhy\b.*(inventory|stock|overstock|high|low|slow|sell)'
+        WHY_CASHFLOW_PAT   = r'\bwhy\b.*(cash|cashflow|treasury|balance|pressure|fund)'
+        COMPARE_PAT        = r'\b(compare|vs\.?|versus|difference|against|this month.*last|last month.*this|month.*(change|trend))\b'
+        RANK_MARGIN_PAT    = r'\b(worst|lowest|least|margin|profit margin|poor.*perform|underperform)\b'
+        RANK_REVENUE_PAT   = r'\b(top|best|highest|most.*revenue|most.*sales|most.*valuable|leading|rank|which.*product.*most|most.*product)\b'
+        CUSTOMER_PAT       = r'\b(customer|customers|client|clients|buyer|buyers)\b'
+        PURCHASE_PAT       = r'\b(supplier|suppliers|purchase order|pending po|pending order|payable|incoming stock|open order)\b'
+        INV_STATUS_PAT     = r'\b(overstock|overstocked|stockout|stock.?out|tied.?up|tied up capital|out of stock|slow.?mov)\b'
+        INV_GENERAL_PAT    = r'\b(product|products|inventory|stock|restock|low in stock|low stock)\b'
+        SALES_TODAY_PAT    = r'\b(today|today\'s|todays)\b'
+        SALES_PERIOD_PAT   = r'\b(sale|sales|revenue|profit|sold|money|earning|income)\b'
+        PRONOUN_PAT        = r'\b(it|its|them|those|that|this|the same|the decline|the drop|the change|the increase)\b'
+
+        def _detect_intent(q):
+            if re.search(WHY_SALES_PAT, q):     return 'why_sales'
+            if re.search(WHY_INVENTORY_PAT, q): return 'why_inventory'
+            if re.search(WHY_CASHFLOW_PAT, q):  return 'why_cashflow'
+            if re.search(COMPARE_PAT, q):        return 'compare_periods'
+            if re.search(RANK_MARGIN_PAT, q):    return 'rank_margin'
+            if re.search(RANK_REVENUE_PAT, q):   return 'rank_revenue'
+            if re.search(CUSTOMER_PAT, q):       return 'customer'
+            if re.search(PURCHASE_PAT, q):       return 'purchase_supplier'
+            if re.search(INV_STATUS_PAT, q):     return 'inventory_status'
+            if re.search(SALES_TODAY_PAT, q) and re.search(SALES_PERIOD_PAT, q): return 'sales_today'
+            if re.search(SALES_PERIOD_PAT, q):   return 'sales_period'
+            if re.search(INV_GENERAL_PAT, q):    return 'inventory_general'
+            return 'unsupported'
+
+        intent = _detect_intent(q_lower)
+
+        # Context resolution for follow-up questions
+        if intent == 'unsupported' and prev_intent and re.search(PRONOUN_PAT, q_lower):
+            intent = prev_intent
+
+        # Redirect Advisor-style questions
+        ADVISOR_REDIRECT_PAT = r'\b(risk|risks|opportunity|opportunities|what should i|priorit)\b'
+        if re.search(ADVISOR_REDIRECT_PAT, q_lower) and intent == 'unsupported':
+            return Response(_validate_response({
+                'question': question,
+                'short_answer': 'For proactive risk and opportunity analysis, use the Business Advisor.',
+                'explanation': (
+                    'The Business Advisor automatically surfaces risks, opportunities, and priority actions. '
+                    'Ask AI is for investigation questions — "why?", "which?", "compare?", "how much?".'
+                ),
+                'numbers': [], 'evidence': [], 'reasoning_type': 'factual',
+                'recommendation': 'Click "Risk Detection" or "Growth Opportunities" in the Advisor sidebar.',
+                'source': 'Ask AI', 'confidence': 'N/A', 'context_hint': None,
+                'suggested_actions': [{'label': 'Open Risk Detection', 'action': 'risks'}],
+                'follow_up_suggestions': ['Why did sales change?', 'Which products are overstocked?'],
+            }))
+
+        # Block action requests
+        ACTION_PAT = r'\b(cancel|create|delete|remove|edit|update|modify|add|send|place|submit|approve)\b'
+        if re.search(ACTION_PAT, q_lower):
+            return Response(_validate_response({
+                'question': question,
+                'short_answer': 'Ask AI can investigate but cannot perform actions.',
+                'explanation': (
+                    'Ask AI is a read-only investigation tool. To take action, use the appropriate module '
+                    '(Purchases, Inventory, Sales, etc.).'
+                ),
+                'numbers': [], 'evidence': [], 'reasoning_type': 'factual',
+                'recommendation': 'Navigate to the relevant module to perform this action.',
+                'source': 'Ask AI', 'confidence': 'N/A', 'context_hint': None,
+                'suggested_actions': [],
+                'follow_up_suggestions': ['Which suppliers have pending POs?', 'How much is committed to pending POs?'],
+            }))
+
+        try:
+            # ------------------------------------------------------------------
+            # WHY_SALES — Period comparison + top contributing products
+            # ------------------------------------------------------------------
+            if intent == 'why_sales':
+                period_days = 30
+                this_start  = now - timedelta(days=period_days)
+                prior_start = now - timedelta(days=period_days * 2)
+                prior_end   = this_start
+
+                this_agg  = Sale.objects.filter(company=company, status='completed', sale_date__gte=this_start).aggregate(rev=Sum('grand_total'), cnt=Count('id'))
+                prior_agg = Sale.objects.filter(company=company, status='completed', sale_date__gte=prior_start, sale_date__lt=prior_end).aggregate(rev=Sum('grand_total'), cnt=Count('id'))
+
+                this_rev  = float(this_agg['rev'] or 0)
+                prior_rev = float(prior_agg['rev'] or 0)
+                this_cnt  = this_agg['cnt'] or 0
+                prior_cnt = prior_agg['cnt'] or 0
+
+                if this_cnt == 0 and prior_cnt == 0:
+                    return _no_data(question, 'No completed sales in the last 60 days.')
+
+                pct = _pct_change(this_rev, prior_rev)
+                if pct is None:
+                    direction = 'Revenue started being recorded this period (no prior period to compare).'
+                elif pct < 0:
+                    direction = f'Revenue appears to have decreased by {abs(pct):.1f}% compared with the prior 30-day period.'
+                elif pct > 0:
+                    direction = f'Revenue appears to have increased by {pct:.1f}% compared with the prior 30-day period.'
+                else:
+                    direction = 'Revenue appears unchanged compared with the prior 30-day period.'
+
+                this_prod  = list(SaleItem.objects.filter(sale__company=company, sale__status='completed', sale__sale_date__gte=this_start, product__isnull=False).values('product__name').annotate(rev=Sum('total_price'), qty=Sum('quantity')).order_by('-rev')[:5])
+                prior_prod = list(SaleItem.objects.filter(sale__company=company, sale__status='completed', sale__sale_date__gte=prior_start, sale__sale_date__lt=prior_end, product__isnull=False).values('product__name').annotate(rev=Sum('total_price')))
+                prior_map  = {p['product__name']: float(p['rev'] or 0) for p in prior_prod}
+
+                evidence = [
+                    {'label': 'This Period Revenue', 'value': _fmt_currency(this_rev),  'detail': f'Last {period_days} days'},
+                    {'label': 'Prior Period Revenue', 'value': _fmt_currency(prior_rev), 'detail': f'Days {period_days+1}–{period_days*2} ago'},
+                    {'label': 'This Period Orders',   'value': str(this_cnt),            'detail': 'Completed'},
+                    {'label': 'Prior Period Orders',  'value': str(prior_cnt),           'detail': 'Completed'},
+                ]
+                if pct is not None:
+                    evidence.append({'label': 'Revenue Change', 'value': f'{pct:+.1f}%', 'detail': 'vs prior period'})
+                product_lines = []
+                for p in this_prod:
+                    name    = p['product__name'] or 'Unknown'
+                    this_p  = float(p['rev'] or 0)
+                    prior_p = prior_map.get(name, 0)
+                    pc      = _pct_change(this_p, prior_p)
+                    evidence.append({'label': name[:28], 'value': _fmt_currency(this_p), 'detail': (f'{pc:+.1f}% vs prior' if pc is not None else 'No prior sales')})
+                    product_lines.append(f'{name} ({_fmt_currency(this_p)}{f", {pc:+.1f}%" if pc is not None else ""})')
+
+                explanation = direction
+                if product_lines:
+                    explanation += f' Largest contributors this period: {"; ".join(product_lines[:3])}.'
+                explanation += ' Note: the available data indicates association, not definitive causation.'
+
                 return Response(_validate_response({
-                    "question": question,
-                    "short_answer": f"Your overall business health is currently {status_label}.",
-                    "explanation": "This score is calculated dynamically based on your revenue, inventory efficiency, and stock turnover.",
-                    "numbers": [
-                        {"label": "Health Score", "value": f"{health_score.score}/100"},
-                        {"label": "Status", "value": status_label}
+                    'question': question, 'short_answer': direction, 'explanation': explanation,
+                    'numbers': [
+                        {'label': 'This Period',  'value': _fmt_currency(this_rev)},
+                        {'label': 'Prior Period', 'value': _fmt_currency(prior_rev)},
+                        {'label': 'Change',       'value': (f'{pct:+.1f}%' if pct is not None else 'N/A')},
                     ],
-                    "recommendation": "Review your weekly report to find specific areas for improvement.",
-                    "source": "Business Health",
-                    "confidence": "95%",
-                    "suggested_actions": [{"label": "View Dashboard", "action": "dashboard"}],
-                    "follow_up_suggestions": ["Show weekly revenue", "Show business risks"]
+                    'evidence': evidence, 'reasoning_type': 'investigative',
+                    'recommendation': 'Review top products for the period. Investigate pricing and availability for products showing large changes.',
+                    'source': 'Sales Module (completed sales only)',
+                    'confidence': _data_confidence(this_cnt + prior_cnt, period_days),
+                    'context_hint': {'intent': 'why_sales', 'subject': 'sales', 'period': '30d'},
+                    'suggested_actions': [{'label': 'View Sales', 'action': 'sales'}],
+                    'follow_up_suggestions': ['Which products contributed to the change?', 'Which customers reduced purchases?', 'Compare this month with last month'],
                 }))
 
-            # 4. Risks / Opportunities
-            elif re.search(r'\b(risk|risks|opportunities|opportunity|focus|attention)\b', q_lower):
-                recs = self._generate_dynamic_recommendations(company)
-                
-                if re.search(r'\b(risk|risks|attention)\b', q_lower):
-                    risks = [r for r in recs if r.get('type') == 'risk']
-                    if not risks:
+            # ------------------------------------------------------------------
+            # COMPARE_PERIODS — Two-period revenue comparison
+            # ------------------------------------------------------------------
+            elif intent == 'compare_periods':
+                period_days = 30
+                this_start  = now - timedelta(days=period_days)
+                prior_start = now - timedelta(days=period_days * 2)
+                prior_end   = this_start
+                this_agg  = Sale.objects.filter(company=company, status='completed', sale_date__gte=this_start).aggregate(rev=Sum('grand_total'), cnt=Count('id'))
+                prior_agg = Sale.objects.filter(company=company, status='completed', sale_date__gte=prior_start, sale_date__lt=prior_end).aggregate(rev=Sum('grand_total'), cnt=Count('id'))
+                this_rev  = float(this_agg['rev'] or 0)
+                prior_rev = float(prior_agg['rev'] or 0)
+                this_cnt  = this_agg['cnt'] or 0
+                prior_cnt = prior_agg['cnt'] or 0
+                if this_cnt == 0 and prior_cnt == 0:
+                    return _no_data(question, 'No completed sales in the last 60 days.')
+                pct       = _pct_change(this_rev, prior_rev)
+                order_pct = _pct_change(this_cnt, prior_cnt)
+                this_top  = list(SaleItem.objects.filter(sale__company=company, sale__status='completed', sale__sale_date__gte=this_start, product__isnull=False).values('product__name').annotate(rev=Sum('total_price')).order_by('-rev')[:5])
+                evidence  = [
+                    {'label': 'This Period Revenue',  'value': _fmt_currency(this_rev),  'detail': 'Last 30 days'},
+                    {'label': 'Prior Period Revenue',  'value': _fmt_currency(prior_rev), 'detail': 'Days 31-60 ago'},
+                    {'label': 'Revenue Change',        'value': (f'{pct:+.1f}%' if pct is not None else 'First period'), 'detail': ''},
+                    {'label': 'This Period Orders',    'value': str(this_cnt),             'detail': ''},
+                    {'label': 'Prior Period Orders',   'value': str(prior_cnt),            'detail': ''},
+                    {'label': 'Order Count Change',    'value': (f'{order_pct:+.1f}%' if order_pct is not None else 'N/A'), 'detail': ''},
+                ] + [{'label': p['product__name'][:28], 'value': _fmt_currency(p['rev']), 'detail': 'This period top product'} for p in this_top]
+                short = (f'This period: {_fmt_currency(this_rev)} ({this_cnt} orders). Prior period: {_fmt_currency(prior_rev)} ({prior_cnt} orders).' + (f' Revenue change: {pct:+.1f}%.' if pct is not None else ''))
+                return Response(_validate_response({
+                    'question': question, 'short_answer': short,
+                    'explanation': f'Comparing the most recent 30 days with the 30 days before that. Top products from this period are shown in the evidence panel.',
+                    'numbers': [
+                        {'label': 'This Period',  'value': _fmt_currency(this_rev)},
+                        {'label': 'Prior Period', 'value': _fmt_currency(prior_rev)},
+                        {'label': 'Change',       'value': (f'{pct:+.1f}%' if pct is not None else 'N/A')},
+                    ],
+                    'evidence': evidence, 'reasoning_type': 'comparative',
+                    'recommendation': 'Focus on products with the strongest positive or negative change.',
+                    'source': 'Sales Module (completed sales only)', 'confidence': _data_confidence(this_cnt + prior_cnt, 30),
+                    'context_hint': {'intent': 'compare_periods', 'subject': 'sales', 'period': '30d'},
+                    'suggested_actions': [{'label': 'View Sales', 'action': 'sales'}],
+                    'follow_up_suggestions': ['Why did sales change?', 'Which products generate the most revenue?'],
+                }))
+
+            # ------------------------------------------------------------------
+            # RANK_REVENUE — Top products by revenue from SaleItem
+            # ------------------------------------------------------------------
+            elif intent == 'rank_revenue':
+                period_days = 30
+                since = now - timedelta(days=period_days)
+                top = list(SaleItem.objects.filter(sale__company=company, sale__status='completed', sale__sale_date__gte=since, product__isnull=False).values('product__name').annotate(total_rev=Sum('total_price'), total_qty=Sum('quantity')).order_by('-total_rev')[:10])
+                if not top:
+                    return _no_data(question, 'No completed sales in the last 30 days.')
+                evidence = [{'label': f'#{i+1} {p["product__name"][:25]}', 'value': _fmt_currency(p['total_rev']), 'detail': f'{p["total_qty"]} units'} for i, p in enumerate(top)]
+                return Response(_validate_response({
+                    'question': question, 'short_answer': f'Your top-revenue product in the last 30 days is {top[0]["product__name"]}.',
+                    'explanation': f'Based on completed sales in the last {period_days} days. Rankings reflect actual invoiced revenue.',
+                    'numbers': [{'label': 'Top Product', 'value': top[0]['product__name'][:18]}, {'label': 'Revenue', 'value': _fmt_currency(top[0]['total_rev'])}, {'label': 'Units Sold', 'value': str(top[0]['total_qty'])}],
+                    'evidence': evidence, 'reasoning_type': 'factual',
+                    'recommendation': 'Ensure top-revenue products are consistently well-stocked.',
+                    'source': 'Sales Module (completed sales)', 'confidence': _data_confidence(len(top), period_days),
+                    'context_hint': {'intent': 'rank_revenue', 'subject': 'products', 'period': '30d'},
+                    'suggested_actions': [{'label': 'View Products', 'action': 'inventory'}],
+                    'follow_up_suggestions': ['Which products are overstocked?', 'Which customers generate the most revenue?'],
+                }))
+
+            # ------------------------------------------------------------------
+            # RANK_MARGIN — Products by margin (cost_price vs avg selling price)
+            # ------------------------------------------------------------------
+            elif intent == 'rank_margin':
+                period_days = 30
+                since = now - timedelta(days=period_days)
+                prod_data = list(SaleItem.objects.filter(sale__company=company, sale__status='completed', sale__sale_date__gte=since, product__isnull=False).values('product__name', 'product__cost_price').annotate(total_rev=Sum('total_price'), total_qty=Sum('quantity')).order_by('-total_rev'))
+                if not prod_data:
+                    return _no_data(question, 'No completed sales in the last 30 days to calculate margins.')
+                margins = []
+                for p in prod_data:
+                    cost   = float(p['product__cost_price'] or 0)
+                    qty    = p['total_qty'] or 1
+                    rev    = float(p['total_rev'] or 0)
+                    avg_sp = rev / qty
+                    if avg_sp > 0:
+                        margins.append({'name': p['product__name'], 'margin': ((avg_sp - cost) / avg_sp) * 100, 'avg_sell': avg_sp, 'cost': cost, 'revenue': rev})
+                if not margins:
+                    return _no_data(question)
+                look_worst = bool(re.search(r'\b(worst|lowest|least|poor)\b', q_lower))
+                margins.sort(key=lambda x: x['margin'], reverse=not look_worst)
+                evidence = [{'label': f'#{i+1} {m["name"][:25]}', 'value': f'{m["margin"]:.1f}%', 'detail': f'Sell {_fmt_currency(m["avg_sell"])}, Cost {_fmt_currency(m["cost"])}'} for i, m in enumerate(margins[:10])]
+                label = 'worst' if look_worst else 'best'
+                return Response(_validate_response({
+                    'question': question, 'short_answer': f'The {label} margin product is {margins[0]["name"]} ({margins[0]["margin"]:.1f}%).',
+                    'explanation': 'Margin = (avg selling price - cost price) / avg selling price. Requires accurate cost_price on products. If cost_price is 0, that product\'s margin is unreliable.',
+                    'numbers': [{'label': label.title() + ' Margin', 'value': f'{margins[0]["margin"]:.1f}%'}, {'label': 'Product', 'value': margins[0]['name'][:18]}],
+                    'evidence': evidence, 'reasoning_type': 'factual',
+                    'recommendation': 'Review cost pricing for low-margin products.',
+                    'source': 'Sales + Product Costs', 'confidence': 'Medium (requires accurate cost prices)',
+                    'context_hint': {'intent': 'rank_margin', 'subject': 'products', 'period': '30d'},
+                    'suggested_actions': [{'label': 'View Products', 'action': 'inventory'}],
+                    'follow_up_suggestions': ['Which products generate the most revenue?'],
+                }))
+
+            # ------------------------------------------------------------------
+            # CUSTOMER — Top customers or inactive customers
+            # ------------------------------------------------------------------
+            elif intent == 'customer':
+                period_days = 30
+                since = now - timedelta(days=period_days)
+                inactive_pat = r'\b(inactive|stopped|no longer|haven|lapsed|lost|churn)\b'
+                if re.search(inactive_pat, q_lower):
+                    active_before = set(Sale.objects.filter(company=company, status='completed', sale_date__lt=since, customer__isnull=False).values_list('customer_id', flat=True).distinct())
+                    active_now    = set(Sale.objects.filter(company=company, status='completed', sale_date__gte=since, customer__isnull=False).values_list('customer_id', flat=True).distinct())
+                    gone_ids = list(active_before - active_now)
+                    if not gone_ids:
                         return Response(_validate_response({
-                            "question": question,
-                            "short_answer": "No active risks detected.",
-                            "explanation": "Your business metrics are currently stable and we have not detected any imminent risks.",
-                            "numbers": [{"label": "Active Risks", "value": "0"}],
-                            "recommendation": "Continue operating as usual.",
-                            "source": "Risk Detection",
-                            "confidence": "95%",
-                            "follow_up_suggestions": ["What opportunities exist?"]
+                            'question': question, 'short_answer': 'No customers appear to have lapsed in the last 30 days.',
+                            'explanation': 'All previous customers have also purchased within the last 30 days.',
+                            'numbers': [{'label': 'Lapsed Customers', 'value': '0'}],
+                            'evidence': [], 'reasoning_type': 'factual', 'recommendation': 'Continue engaging your existing customer base.',
+                            'source': 'Sales Module', 'confidence': 'High',
+                            'context_hint': {'intent': 'customer', 'subject': 'customers', 'period': '30d'},
+                            'suggested_actions': [], 'follow_up_suggestions': ['Which customers generate the most revenue?'],
                         }))
-                    
+                    gone_names = list(Customer.objects.filter(company=company, id__in=gone_ids[:10]).values_list('name', flat=True))
+                    evidence = [{'label': n[:35], 'value': 'No purchases in 30d', 'detail': ''} for n in gone_names]
                     return Response(_validate_response({
-                        "question": question,
-                        "short_answer": f"We detected {len(risks)} potential risk(s).",
-                        "explanation": f"Top risk: {risks[0]['title']}. {risks[0].get('what_happened', '')} {risks[0].get('business_impact', '')}",
-                        "numbers": [
-                            {"label": "Active Risks", "value": str(len(risks))},
-                            {"label": "Top Risk Level", "value": risks[0].get('severity', 'Medium').title()}
-                        ],
-                        "recommendation": risks[0].get('recommendation', 'Review your weekly report and take immediate action on the identified concerns.'),
-                        "source": "Risk Detection",
-                        "confidence": f"{risks[0].get('confidence_score', 90)}%",
-                        "suggested_actions": [{"label": "Open Weekly Report", "action": "advisor"}],
-                        "follow_up_suggestions": ["What opportunities exist?", "Show business health"]
+                        'question': question, 'short_answer': f'{len(gone_ids)} customer(s) appear to have stopped purchasing in the last 30 days.',
+                        'explanation': 'These customers had completed purchases before the last 30-day period but not since. The available data indicates association — external factors may apply.',
+                        'numbers': [{'label': 'Lapsed Customers', 'value': str(len(gone_ids))}],
+                        'evidence': evidence, 'reasoning_type': 'investigative',
+                        'recommendation': 'Consider reaching out to lapsed customers.',
+                        'source': 'Sales Module (completed sales)', 'confidence': 'Medium',
+                        'context_hint': {'intent': 'customer', 'subject': 'customers', 'period': '30d'},
+                        'suggested_actions': [{'label': 'View Customers', 'action': 'customers'}],
+                        'follow_up_suggestions': ['Which customers generate the most revenue?'],
                     }))
-                    
-                elif re.search(r'\b(opportunities|opportunity|revenue)\b', q_lower):
-                    opps = [r for r in recs if r.get('type') == 'opportunity']
-                    if not opps:
+
+                top_cust = list(Sale.objects.filter(company=company, status='completed', sale_date__gte=since, customer__isnull=False).values('customer__name').annotate(total_rev=Sum('grand_total'), order_count=Count('id')).order_by('-total_rev')[:10])
+                if not top_cust:
+                    return _no_data(question, 'No completed sales with customer data in the last 30 days.')
+                evidence = [{'label': f'#{i+1} {c["customer__name"][:28]}', 'value': _fmt_currency(c['total_rev']), 'detail': f'{c["order_count"]} order(s)'} for i, c in enumerate(top_cust)]
+                return Response(_validate_response({
+                    'question': question, 'short_answer': f'Your highest-value customer in the last 30 days is {top_cust[0]["customer__name"]}.',
+                    'explanation': f'Ranked by total invoiced revenue from completed sales in the last {period_days} days.',
+                    'numbers': [{'label': 'Top Customer', 'value': top_cust[0]['customer__name'][:18]}, {'label': 'Revenue (30d)', 'value': _fmt_currency(top_cust[0]['total_rev'])}, {'label': 'Orders', 'value': str(top_cust[0]['order_count'])}],
+                    'evidence': evidence, 'reasoning_type': 'factual',
+                    'recommendation': 'Focus retention on top customers. Consider loyalty programmes.',
+                    'source': 'Sales Module (completed sales)', 'confidence': _data_confidence(len(top_cust), period_days),
+                    'context_hint': {'intent': 'customer', 'subject': 'customers', 'period': '30d'},
+                    'suggested_actions': [{'label': 'View Customers', 'action': 'customers'}],
+                    'follow_up_suggestions': ['Which customers have stopped purchasing?', 'Why did sales change?'],
+                }))
+
+            # ------------------------------------------------------------------
+            # PURCHASE_SUPPLIER — Pending POs, committed capital by supplier
+            # Open PO statuses: draft + pending
+            # ------------------------------------------------------------------
+            elif intent == 'purchase_supplier':
+                open_pos = list(PurchaseOrder.objects.filter(company=company, status__in=['draft', 'pending']).select_related('supplier'))
+                if not open_pos:
+                    return Response(_validate_response({
+                        'question': question, 'short_answer': 'No open (draft or pending) Purchase Orders found.',
+                        'explanation': 'There are no Purchase Orders in draft or pending status.',
+                        'numbers': [{'label': 'Open POs', 'value': '0'}],
+                        'evidence': [], 'reasoning_type': 'factual', 'recommendation': 'Review inventory levels to determine if new orders are needed.',
+                        'source': 'Purchase Orders', 'confidence': 'High',
+                        'context_hint': {'intent': 'purchase_supplier', 'subject': 'purchase_orders', 'period': 'current'},
+                        'suggested_actions': [{'label': 'View Purchases', 'action': 'purchases'}],
+                        'follow_up_suggestions': ['Which products are overstocked?', 'Which products are low in stock?'],
+                    }))
+                by_supplier = {}
+                total_committed = 0.0
+                for po in open_pos:
+                    sname = po.supplier.name if po.supplier else 'Unknown Supplier'
+                    amt   = float(po.total_amount or 0)
+                    if sname not in by_supplier:
+                        by_supplier[sname] = {'count': 0, 'total': 0.0, 'expected': None}
+                    by_supplier[sname]['count'] += 1
+                    by_supplier[sname]['total'] += amt
+                    if po.expected_date:
+                        if by_supplier[sname]['expected'] is None or po.expected_date < by_supplier[sname]['expected']:
+                            by_supplier[sname]['expected'] = po.expected_date
+                    total_committed += amt
+                evidence = [
+                    {'label': s[:28], 'value': _fmt_currency(d['total']), 'detail': f'{d["count"]} PO(s)' + (f', exp {d["expected"]}' if d['expected'] else ', date unconfirmed')}
+                    for s, d in sorted(by_supplier.items(), key=lambda x: -x[1]['total'])
+                ]
+                return Response(_validate_response({
+                    'question': question, 'short_answer': f'{len(open_pos)} open PO(s) totalling {_fmt_currency(total_committed)} across {len(by_supplier)} supplier(s).',
+                    'explanation': 'Open POs include those in "draft" and "pending" status. Received and cancelled POs are excluded.',
+                    'numbers': [{'label': 'Open POs', 'value': str(len(open_pos))}, {'label': 'Total Committed', 'value': _fmt_currency(total_committed)}, {'label': 'Suppliers', 'value': str(len(by_supplier))}],
+                    'evidence': evidence, 'reasoning_type': 'factual',
+                    'recommendation': 'Review open POs. Consider delaying POs for overstocked items.',
+                    'source': 'Purchase Orders Module', 'confidence': 'High',
+                    'context_hint': {'intent': 'purchase_supplier', 'subject': 'purchase_orders', 'period': 'current'},
+                    'suggested_actions': [{'label': 'View Purchases', 'action': 'purchases'}],
+                    'follow_up_suggestions': ['Which products are overstocked?', 'How much is tied up in inventory?'],
+                }))
+
+            # ------------------------------------------------------------------
+            # INVENTORY_STATUS — Overstocked / Stockout risk / Tied-up capital
+            # ------------------------------------------------------------------
+            elif intent == 'inventory_status':
+                products    = list(Product.objects.filter(company=company, is_active=True))
+                period_days = 30
+                since       = now - timedelta(days=period_days)
+                sold_map    = {r['product']: (r['qty'] or 0) for r in SaleItem.objects.filter(sale__company=company, sale__status='completed', sale__sale_date__gte=since, product__isnull=False).values('product').annotate(qty=Sum('quantity'))}
+
+                capital_pat  = r'\b(tied.?up|capital|money.*inventory|inventory.*money|value)\b'
+                stockout_pat = r'\b(stockout|stock.?out|run out|out of stock|risk)\b'
+
+                if re.search(capital_pat, q_lower):
+                    total_value = sum(float(p.cost_price or 0) * p.quantity_in_stock for p in products)
+                    top_by_val  = sorted([{'name': p.name, 'value': float(p.cost_price or 0) * p.quantity_in_stock, 'qty': p.quantity_in_stock, 'cost': float(p.cost_price or 0)} for p in products if p.quantity_in_stock > 0], key=lambda x: -x['value'])[:10]
+                    evidence    = [{'label': p['name'][:28], 'value': _fmt_currency(p['value']), 'detail': f'{p["qty"]} units @ {_fmt_currency(p["cost"])}/unit'} for p in top_by_val]
+                    return Response(_validate_response({
+                        'question': question, 'short_answer': f'Total inventory value at cost price: approximately {_fmt_currency(total_value)}.',
+                        'explanation': 'Calculated as cost_price x quantity_in_stock for all active products. If cost_price is 0 for any product, that product is excluded from the total.',
+                        'numbers': [{'label': 'Total Inventory Value', 'value': _fmt_currency(total_value)}, {'label': 'Active Products', 'value': str(len(products))}],
+                        'evidence': evidence, 'reasoning_type': 'factual',
+                        'recommendation': 'Products with high value and low sales velocity may represent tied-up capital. Review reorder quantities.',
+                        'source': 'Inventory Module', 'confidence': 'Medium (requires accurate cost prices)',
+                        'context_hint': {'intent': 'inventory_status', 'subject': 'inventory_value', 'period': 'current'},
+                        'suggested_actions': [{'label': 'View Inventory', 'action': 'inventory'}],
+                        'follow_up_suggestions': ['Which products are overstocked?', 'Which suppliers have pending POs?'],
+                    }))
+
+                if re.search(stockout_pat, q_lower):
+                    at_risk = []
+                    for p in products:
+                        sold_30 = sold_map.get(p.id, 0)
+                        daily   = sold_30 / 30 if sold_30 > 0 else 0
+                        dos     = (p.quantity_in_stock / daily) if daily > 0 else None
+                        if p.quantity_in_stock <= p.reorder_level:
+                            at_risk.append({'name': p.name, 'stock': p.quantity_in_stock, 'reorder': p.reorder_level, 'dos': dos})
+                    at_risk.sort(key=lambda x: (x['dos'] is None, x['dos'] if x['dos'] is not None else 9999))
+                    if not at_risk:
                         return Response(_validate_response({
-                            "question": question,
-                            "short_answer": "No immediate opportunities detected.",
-                            "explanation": "Your business is operating at baseline. More data is needed to generate targeted growth opportunities.",
-                            "numbers": [{"label": "Identified Opps", "value": "0"}],
-                            "recommendation": "Check back later as more sales data is recorded.",
-                            "source": "Growth Engine",
-                            "confidence": "90%",
-                            "follow_up_suggestions": ["Show top products", "Show business risks"]
+                            'question': question, 'short_answer': 'No products are at or below their reorder level.',
+                            'explanation': 'All active products have stock above their reorder points.',
+                            'numbers': [{'label': 'At-Risk Products', 'value': '0'}], 'evidence': [], 'reasoning_type': 'factual',
+                            'recommendation': 'Continue monitoring inventory levels.',
+                            'source': 'Inventory Module', 'confidence': 'High',
+                            'context_hint': {'intent': 'inventory_status', 'subject': 'stockout', 'period': 'current'},
+                            'suggested_actions': [], 'follow_up_suggestions': ['Which products are overstocked?'],
                         }))
-                    
+                    evidence = [{'label': p['name'][:28], 'value': f'{p["stock"]} units', 'detail': (f'~{p["dos"]:.0f} days of stock' if p['dos'] is not None else 'No recent demand data')} for p in at_risk[:10]]
                     return Response(_validate_response({
-                        "question": question,
-                        "short_answer": f"We identified {len(opps)} growth opportunity(ies).",
-                        "explanation": f"Top opportunity: {opps[0]['title']}. {opps[0].get('what_happened', '')} {opps[0].get('business_impact', '')}",
-                        "numbers": [
-                            {"label": "Identified Opps", "value": str(len(opps))},
-                            {"label": "Est. Impact", "value": "High"}
-                        ],
-                        "recommendation": opps[0].get('recommendation', 'Review the growth module for more details.'),
-                        "source": "Growth Engine",
-                        "confidence": f"{opps[0].get('confidence_score', 88)}%",
-                        "suggested_actions": [{"label": "View Growth Module", "action": "advisor"}],
-                        "follow_up_suggestions": ["Show top products", "Show business risks"]
+                        'question': question, 'short_answer': f'{len(at_risk)} product(s) are at or below their reorder level.',
+                        'explanation': 'Days of stock estimated from 30-day completed sales. Products with no recent sales show "No recent demand data" — they may be slow movers.',
+                        'numbers': [{'label': 'At-Risk Products', 'value': str(len(at_risk))}, {'label': 'Most Urgent', 'value': at_risk[0]['name'][:18]}],
+                        'evidence': evidence, 'reasoning_type': 'investigative',
+                        'recommendation': 'See Decision Support for reorder recommendations with PO awareness.',
+                        'source': 'Inventory Module', 'confidence': _data_confidence(sum(sold_map.values()), period_days),
+                        'context_hint': {'intent': 'inventory_status', 'subject': 'stockout', 'period': 'current'},
+                        'suggested_actions': [{'label': 'Decision Support', 'action': 'decisions'}, {'label': 'View Inventory', 'action': 'inventory'}],
+                        'follow_up_suggestions': ['Which suppliers have pending POs?', 'How much is tied up in inventory?'],
                     }))
-            
-            # 5. Fallback for Unsupported Queries
-            return Response(_validate_response({
-                "question": question,
-                "short_answer": "This assistant is designed to answer questions about your business inside InsightFlow.",
-                "explanation": "I can analyze your sales, products, inventory, business health, and risks using your real-time company data.",
-                "recommendation": "Please ask a business-related question such as \"Show today's sales\" or \"Which products are low in stock?\".",
-                "source": "AI Assistant",
-                "confidence": "100%",
-                "suggested_actions": [{"label": "View Dashboard", "action": "dashboard"}],
-                "follow_up_suggestions": ["Show today's sales", "Which products sell the most?", "Show business health"]
-            }))
-            
+
+                # Default: overstocked
+                overstock = []
+                for p in products:
+                    sold_30 = sold_map.get(p.id, 0)
+                    daily   = sold_30 / 30 if sold_30 > 0 else 0
+                    dos     = (p.quantity_in_stock / daily) if daily > 0 else None
+                    if dos is not None and dos > 90 and p.quantity_in_stock > p.reorder_level:
+                        overstock.append({'name': p.name, 'stock': p.quantity_in_stock, 'dos': dos})
+                    elif dos is None and sold_30 == 0 and p.quantity_in_stock > p.reorder_level * 2:
+                        overstock.append({'name': p.name, 'stock': p.quantity_in_stock, 'dos': None})
+                overstock.sort(key=lambda x: (x['dos'] is None, -(x['dos'] or 0)))
+                if not overstock:
+                    return Response(_validate_response({
+                        'question': question, 'short_answer': 'No products appear significantly overstocked.',
+                        'explanation': 'Based on 30-day sales demand, no active products exceed 90 days of stock coverage.',
+                        'numbers': [{'label': 'Overstocked Products', 'value': '0'}], 'evidence': [], 'reasoning_type': 'factual',
+                        'recommendation': 'Continue monitoring inventory turnover.',
+                        'source': 'Inventory Module', 'confidence': 'Medium',
+                        'context_hint': {'intent': 'inventory_status', 'subject': 'overstock', 'period': 'current'},
+                        'suggested_actions': [], 'follow_up_suggestions': ['Which products are low in stock?'],
+                    }))
+                evidence = [{'label': p['name'][:28], 'value': f'{p["stock"]} units', 'detail': (f'~{p["dos"]:.0f} days of stock' if p['dos'] else 'No recent sales — slow mover')} for p in overstock[:10]]
+                return Response(_validate_response({
+                    'question': question, 'short_answer': f'{len(overstock)} product(s) appear to have excess stock.',
+                    'explanation': 'Flagged when estimated days of stock exceed 90 days, or when stock is high and no recent sales exist. The available data indicates association — this is a signal, not a confirmed overstock.',
+                    'numbers': [{'label': 'Overstocked Products', 'value': str(len(overstock))}, {'label': 'Most Excess', 'value': overstock[0]['name'][:18]}],
+                    'evidence': evidence, 'reasoning_type': 'investigative',
+                    'recommendation': 'Consider delaying reorders for overstocked items. Check Decision Support for pending PO reviews.',
+                    'source': 'Inventory Module', 'confidence': _data_confidence(sum(sold_map.values()), period_days),
+                    'context_hint': {'intent': 'inventory_status', 'subject': 'overstock', 'period': 'current'},
+                    'suggested_actions': [{'label': 'Decision Support', 'action': 'decisions'}],
+                    'follow_up_suggestions': ['How much is tied up in inventory?', 'Which suppliers have pending POs?'],
+                }))
+
+            # ------------------------------------------------------------------
+            # WHY_CASHFLOW — Treasury balance vs threshold vs revenue trend
+            # ------------------------------------------------------------------
+            elif intent == 'why_cashflow':
+                try:
+                    from accounts.models import SuiteTreasury, CompanySettings
+                    treasury_qs = SuiteTreasury.objects.filter(company=company)
+                    if not treasury_qs.exists():
+                        return _no_data(question, 'No Suite Treasury records found for this account.')
+                    inflows  = float(treasury_qs.filter(transaction_type='in').aggregate(t=Sum('amount'))['t'] or 0)
+                    outflows = float(treasury_qs.filter(transaction_type='out').aggregate(t=Sum('amount'))['t'] or 0)
+                    balance  = inflows - outflows
+                    settings_obj = CompanySettings.objects.filter(company=company).first()
+                    threshold    = float(getattr(settings_obj, 'low_balance_threshold', 25000) if settings_obj else 25000)
+                    since_15   = now - timedelta(days=15)
+                    prior_15   = now - timedelta(days=30)
+                    rev_15     = float(Sale.objects.filter(company=company, status='completed', sale_date__gte=since_15).aggregate(r=Sum('grand_total'))['r'] or 0)
+                    rev_prev   = float(Sale.objects.filter(company=company, status='completed', sale_date__gte=prior_15, sale_date__lt=since_15).aggregate(r=Sum('grand_total'))['r'] or 0)
+                    open_po_amt = float(PurchaseOrder.objects.filter(company=company, status__in=['draft', 'pending']).aggregate(t=Sum('total_amount'))['t'] or 0)
+                    evidence = [
+                        {'label': 'Treasury Balance',       'value': _fmt_currency(balance),    'detail': 'Total inflows minus outflows'},
+                        {'label': 'Low Balance Threshold',  'value': _fmt_currency(threshold),  'detail': 'Configured alert level'},
+                        {'label': 'Revenue (Last 15d)',      'value': _fmt_currency(rev_15),     'detail': 'Completed sales'},
+                        {'label': 'Revenue (Prior 15d)',     'value': _fmt_currency(rev_prev),   'detail': 'Completed sales'},
+                        {'label': 'Pending PO Commitments', 'value': _fmt_currency(open_po_amt), 'detail': 'Draft + pending POs'},
+                    ]
+                    if balance < threshold:
+                        short = f'Treasury balance ({_fmt_currency(balance)}) is below the configured threshold ({_fmt_currency(threshold)}).'
+                        expl  = short + f' Total outflows exceed inflows. Pending PO commitments: {_fmt_currency(open_po_amt)}.'
+                        if rev_15 < rev_prev:
+                            expl += f' Revenue in the last 15 days ({_fmt_currency(rev_15)}) is lower than the prior 15 days ({_fmt_currency(rev_prev)}), which may be contributing.'
+                        expl += ' The available data indicates association — external factors may apply.'
+                    else:
+                        short = f'Treasury balance ({_fmt_currency(balance)}) is above the configured threshold.'
+                        expl  = 'Your treasury balance appears healthy. Review the evidence panel for the full picture.'
+                    return Response(_validate_response({
+                        'question': question, 'short_answer': short, 'explanation': expl,
+                        'numbers': [{'label': 'Balance', 'value': _fmt_currency(balance)}, {'label': 'Threshold', 'value': _fmt_currency(threshold)}, {'label': 'Open POs', 'value': _fmt_currency(open_po_amt)}],
+                        'evidence': evidence, 'reasoning_type': 'investigative',
+                        'recommendation': 'Review open POs and defer non-critical spending if balance is low.',
+                        'source': 'Suite Treasury Module', 'confidence': 'High',
+                        'context_hint': {'intent': 'why_cashflow', 'subject': 'cashflow', 'period': 'current'},
+                        'suggested_actions': [{'label': 'View Treasury', 'action': 'suite-treasury'}],
+                        'follow_up_suggestions': ['Which suppliers have pending POs?', 'Why did sales change?'],
+                    }))
+                except Exception:
+                    return _no_data(question, 'Suite Treasury data is unavailable for this account.')
+
+            # ------------------------------------------------------------------
+            # WHY_INVENTORY — Root-cause investigation for high/low inventory
+            # ------------------------------------------------------------------
+            elif intent == 'why_inventory':
+                period_days = 30
+                since    = now - timedelta(days=period_days)
+                products = list(Product.objects.filter(company=company, is_active=True))
+                sold_map = {r['product']: (r['qty'] or 0) for r in SaleItem.objects.filter(sale__company=company, sale__status='completed', sale__sale_date__gte=since, product__isnull=False).values('product').annotate(qty=Sum('quantity'))}
+                low_pat  = r'\b(low|short|out|stockout|run out|depleted)\b'
+                if re.search(low_pat, q_lower):
+                    at_risk = [{'name': p.name, 'stock': p.quantity_in_stock, 'reorder': p.reorder_level, 'sold_30': sold_map.get(p.id, 0)} for p in products if p.quantity_in_stock <= p.reorder_level]
+                    if not at_risk:
+                        return Response(_validate_response({
+                            'question': question, 'short_answer': 'No products are currently at or below their reorder level.',
+                            'explanation': 'Inventory levels appear healthy across all active products.',
+                            'numbers': [{'label': 'Low Stock Items', 'value': '0'}], 'evidence': [], 'reasoning_type': 'factual',
+                            'recommendation': 'Continue monitoring.',
+                            'source': 'Inventory Module', 'confidence': 'High',
+                            'context_hint': {'intent': 'why_inventory', 'subject': 'inventory_low', 'period': 'current'},
+                            'suggested_actions': [], 'follow_up_suggestions': ['Which products are overstocked?'],
+                        }))
+                    evidence = [{'label': p['name'][:28], 'value': f'{p["stock"]} units', 'detail': f'Reorder at {p["reorder"]}, sold {p["sold_30"]} in 30d'} for p in at_risk[:10]]
+                    return Response(_validate_response({
+                        'question': question, 'short_answer': f'{len(at_risk)} product(s) are at or below their reorder level.',
+                        'explanation': 'These products have stock at or below the configured reorder level. Products with zero 30-day sales may be slow movers rather than genuine stockout risks.',
+                        'numbers': [{'label': 'Low Stock Items', 'value': str(len(at_risk))}, {'label': 'Most Urgent', 'value': at_risk[0]['name'][:18]}],
+                        'evidence': evidence, 'reasoning_type': 'investigative',
+                        'recommendation': 'Review the Decision Support tab for reorder recommendations with pending PO awareness.',
+                        'source': 'Inventory Module', 'confidence': _data_confidence(sum(sold_map.values()), period_days),
+                        'context_hint': {'intent': 'why_inventory', 'subject': 'inventory_low', 'period': 'current'},
+                        'suggested_actions': [{'label': 'Decision Support', 'action': 'decisions'}],
+                        'follow_up_suggestions': ['Which suppliers have pending POs?'],
+                    }))
+                # High inventory
+                overstock = [{'name': p.name, 'stock': p.quantity_in_stock, 'sold_30': sold_map.get(p.id, 0)} for p in products if sold_map.get(p.id, 0) == 0 or (p.quantity_in_stock / (sold_map.get(p.id, 0) / 30) > 90)]
+                overstock.sort(key=lambda x: -x['stock'])
+                if not overstock:
+                    return Response(_validate_response({
+                        'question': question, 'short_answer': 'Inventory levels appear reasonable given current demand.',
+                        'explanation': 'No products appear to have stock exceeding 90 days of demand.',
+                        'numbers': [], 'evidence': [], 'reasoning_type': 'factual', 'recommendation': 'Continue monitoring.',
+                        'source': 'Inventory Module', 'confidence': 'Medium',
+                        'context_hint': {'intent': 'why_inventory', 'subject': 'inventory_high', 'period': 'current'},
+                        'suggested_actions': [], 'follow_up_suggestions': ['Which products are low in stock?'],
+                    }))
+                evidence = [{'label': p['name'][:28], 'value': f'{p["stock"]} units', 'detail': (f'Sold {p["sold_30"]} in 30d' if p['sold_30'] > 0 else 'No recent sales')} for p in overstock[:10]]
+                return Response(_validate_response({
+                    'question': question, 'short_answer': f'{len(overstock)} product(s) appear to have more stock than current demand suggests.',
+                    'explanation': 'Inventory appears elevated. The largest associated factors are low sales velocity and/or over-purchasing. The available data indicates association — definitive causation requires further investigation.',
+                    'numbers': [{'label': 'Excess Stock Products', 'value': str(len(overstock))}],
+                    'evidence': evidence, 'reasoning_type': 'investigative',
+                    'recommendation': 'Review purchasing patterns. Consider adjusting reorder quantities for slow movers.',
+                    'source': 'Inventory Module', 'confidence': _data_confidence(sum(sold_map.values()), period_days),
+                    'context_hint': {'intent': 'why_inventory', 'subject': 'inventory_high', 'period': 'current'},
+                    'suggested_actions': [{'label': 'View Inventory', 'action': 'inventory'}],
+                    'follow_up_suggestions': ['How much is tied up in inventory?', 'Which suppliers have pending POs?'],
+                }))
+
+            # ------------------------------------------------------------------
+            # SALES_TODAY — Today's completed sales (answerable even for new companies)
+            # ------------------------------------------------------------------
+            elif intent == 'sales_today':
+                today_sales = Sale.objects.filter(company=company, status='completed', sale_date__gte=today_start, sale_date__lte=today_end)
+                cnt = today_sales.count()
+                if cnt == 0:
+                    return Response(_validate_response({
+                        'question': question, 'short_answer': "No completed sales recorded today (UTC).",
+                        'explanation': 'Sales appear in Ask AI once they are marked as completed.',
+                        'numbers': [{"label": "Today's Sales", 'value': '0'}], 'evidence': [], 'reasoning_type': 'factual',
+                        'recommendation': 'Ensure all sales are being logged and marked as completed.',
+                        'source': 'Sales Module', 'confidence': 'High',
+                        'context_hint': {'intent': 'sales_today', 'subject': 'sales', 'period': 'today'},
+                        'suggested_actions': [{'label': 'View Sales', 'action': 'sales'}],
+                        'follow_up_suggestions': ['Compare this month with last month', 'Which products generate the most revenue?'],
+                    }))
+                rev  = float(today_sales.aggregate(r=Sum('grand_total'))['r'] or 0)
+                top  = list(SaleItem.objects.filter(sale__company=company, sale__status='completed', sale__sale_date__gte=today_start, product__isnull=False).values('product__name').annotate(qty=Sum('quantity'), rev=Sum('total_price')).order_by('-rev')[:5])
+                evidence = [{'label': p['product__name'][:28], 'value': _fmt_currency(p['rev']), 'detail': f'{p["qty"]} units'} for p in top]
+                return Response(_validate_response({
+                    'question': question, 'short_answer': f"Today's revenue: {_fmt_currency(rev)} from {cnt} completed sale(s).",
+                    'explanation': "Based on completed sales since midnight UTC today.",
+                    'numbers': [{"label": "Today's Revenue", 'value': _fmt_currency(rev)}, {'label': 'Completed Sales', 'value': str(cnt)}],
+                    'evidence': evidence, 'reasoning_type': 'factual',
+                    'recommendation': "Review today's top sellers and ensure they stay well-stocked.",
+                    'source': 'Sales Module (completed, today UTC)', 'confidence': 'High',
+                    'context_hint': {'intent': 'sales_today', 'subject': 'sales', 'period': 'today'},
+                    'suggested_actions': [{'label': 'View Sales', 'action': 'sales'}],
+                    'follow_up_suggestions': ['Compare this month with last month', 'Which products generate the most revenue?'],
+                }))
+
+            # ------------------------------------------------------------------
+            # SALES_PERIOD — 30-day revenue facts
+            # ------------------------------------------------------------------
+            elif intent == 'sales_period':
+                period_days = 30
+                since = now - timedelta(days=period_days)
+                agg   = Sale.objects.filter(company=company, status='completed', sale_date__gte=since).aggregate(rev=Sum('grand_total'), cnt=Count('id'))
+                rev   = float(agg['rev'] or 0)
+                cnt   = agg['cnt'] or 0
+                if cnt == 0:
+                    all_time = Sale.objects.filter(company=company, status='completed')
+                    if not all_time.exists():
+                        return _no_data(question, 'No completed sales recorded yet.')
+                    all_agg = all_time.aggregate(rev=Sum('grand_total'), cnt=Count('id'))
+                    return Response(_validate_response({
+                        'question': question,
+                        'short_answer': f'No completed sales in the last 30 days. All-time: {_fmt_currency(all_agg["rev"] or 0)} from {all_agg["cnt"] or 0} sale(s).',
+                        'explanation': 'No completed sales in the last 30 days.',
+                        'numbers': [{'label': 'Last 30d Revenue', 'value': _fmt_currency(0)}, {'label': 'All-Time Revenue', 'value': _fmt_currency(all_agg['rev'] or 0)}],
+                        'evidence': [], 'reasoning_type': 'factual',
+                        'recommendation': 'Ensure sales are being recorded and marked as completed.',
+                        'source': 'Sales Module', 'confidence': 'High',
+                        'context_hint': {'intent': 'sales_period', 'subject': 'sales', 'period': '30d'},
+                        'suggested_actions': [{'label': 'View Sales', 'action': 'sales'}],
+                        'follow_up_suggestions': ['Why did sales change?'],
+                    }))
+                return Response(_validate_response({
+                    'question': question, 'short_answer': f'Revenue in the last 30 days: {_fmt_currency(rev)} from {cnt} completed sale(s).',
+                    'explanation': 'Based on completed sales in the last 30 days (UTC). Draft, cancelled, and returned sales are excluded.',
+                    'numbers': [{'label': '30-Day Revenue', 'value': _fmt_currency(rev)}, {'label': 'Orders', 'value': str(cnt)}],
+                    'evidence': [], 'reasoning_type': 'factual',
+                    'recommendation': 'Use "Why did sales change?" to investigate whether revenue is trending up or down.',
+                    'source': 'Sales Module (completed sales)', 'confidence': 'High',
+                    'context_hint': {'intent': 'sales_period', 'subject': 'sales', 'period': '30d'},
+                    'suggested_actions': [{'label': 'View Sales', 'action': 'sales'}],
+                    'follow_up_suggestions': ['Why did sales change?', 'Compare this month with last month', 'Which products generate the most revenue?'],
+                }))
+
+            # ------------------------------------------------------------------
+            # INVENTORY_GENERAL — General inventory/product questions
+            # ------------------------------------------------------------------
+            elif intent == 'inventory_general':
+                period_days = 30
+                since   = now - timedelta(days=period_days)
+                low_pat = r'\b(low|restock|empty|run out|below|reorder)\b'
+                if re.search(low_pat, q_lower):
+                    products   = list(Product.objects.filter(company=company, is_active=True))
+                    low_stock  = [p for p in products if p.quantity_in_stock <= p.reorder_level]
+                    evidence   = [{'label': p.name[:28], 'value': f'{p.quantity_in_stock} units', 'detail': f'Reorder at {p.reorder_level}'} for p in low_stock[:10]]
+                    if not low_stock:
+                        return Response(_validate_response({
+                            'question': question, 'short_answer': 'All products are currently well-stocked.',
+                            'explanation': 'No active products are at or below their configured reorder levels.',
+                            'numbers': [{'label': 'Low Stock Items', 'value': '0'}], 'evidence': [], 'reasoning_type': 'factual',
+                            'recommendation': 'Continue monitoring inventory.',
+                            'source': 'Inventory Module', 'confidence': 'High',
+                            'context_hint': {'intent': 'inventory_general', 'subject': 'inventory', 'period': 'current'},
+                            'suggested_actions': [], 'follow_up_suggestions': ['Which products are overstocked?'],
+                        }))
+                    return Response(_validate_response({
+                        'question': question, 'short_answer': f'{len(low_stock)} product(s) are at or below their reorder level.',
+                        'explanation': 'Check the Decision Support tab for demand-based reorder recommendations.',
+                        'numbers': [{'label': 'Low Stock Items', 'value': str(len(low_stock))}],
+                        'evidence': evidence, 'reasoning_type': 'factual',
+                        'recommendation': 'See Decision Support for reorder guidance.',
+                        'source': 'Inventory Module', 'confidence': 'High',
+                        'context_hint': {'intent': 'inventory_general', 'subject': 'inventory', 'period': 'current'},
+                        'suggested_actions': [{'label': 'Decision Support', 'action': 'decisions'}],
+                        'follow_up_suggestions': ['Which suppliers have pending POs?'],
+                    }))
+
+                # Top products by units sold
+                top = list(SaleItem.objects.filter(sale__company=company, sale__status='completed', sale__sale_date__gte=since, product__isnull=False).values('product__name').annotate(qty=Sum('quantity'), rev=Sum('total_price')).order_by('-qty')[:10])
+                if not top:
+                    return _no_data(question, 'No completed sales in the last 30 days.')
+                evidence = [{'label': f'#{i+1} {p["product__name"][:25]}', 'value': f'{p["qty"]} units', 'detail': _fmt_currency(p['rev'])} for i, p in enumerate(top)]
+                return Response(_validate_response({
+                    'question': question, 'short_answer': f'Your best-selling product in the last 30 days is {top[0]["product__name"]}.',
+                    'explanation': 'Ranked by units sold from completed sales in the last 30 days.',
+                    'numbers': [{'label': 'Top Product', 'value': top[0]['product__name'][:18]}, {'label': 'Units Sold', 'value': str(top[0]['qty'])}],
+                    'evidence': evidence, 'reasoning_type': 'factual',
+                    'recommendation': 'Ensure your top sellers are consistently well-stocked.',
+                    'source': 'Sales Module (completed sales)', 'confidence': _data_confidence(sum(p['qty'] for p in top), period_days),
+                    'context_hint': {'intent': 'inventory_general', 'subject': 'products', 'period': '30d'},
+                    'suggested_actions': [{'label': 'View Products', 'action': 'inventory'}],
+                    'follow_up_suggestions': ['Which products generate the most revenue?', 'Which products are low in stock?'],
+                }))
+
+            # ------------------------------------------------------------------
+            # UNSUPPORTED — Graceful denial with capability list
+            # ------------------------------------------------------------------
+            else:
+                return Response(_validate_response({
+                    'question': question,
+                    'short_answer': 'Ask AI is designed to investigate your business data.',
+                    'explanation': (
+                        'I can answer questions such as:\n'
+                        '\u2022 Why did sales decrease?\n'
+                        '\u2022 Compare this month with last month\n'
+                        '\u2022 Which products generate the most revenue?\n'
+                        '\u2022 Which customers generate the most revenue?\n'
+                        '\u2022 Which products are overstocked or at stockout risk?\n'
+                        '\u2022 How much inventory is tied up?\n'
+                        '\u2022 Which suppliers have pending Purchase Orders?\n'
+                        '\u2022 Show today\u2019s sales\n\n'
+                        'For proactive analysis and recommendations, use the Business Advisor tabs '
+                        '(Risk Detection, Growth Opportunities, Decision Support).'
+                    ),
+                    'numbers': [], 'evidence': [], 'reasoning_type': 'factual',
+                    'recommendation': 'Try one of the suggested questions.',
+                    'source': 'Ask AI', 'confidence': 'N/A', 'context_hint': None, 'suggested_actions': [],
+                    'follow_up_suggestions': [
+                        'Why did sales change?', 'Which products generate the most revenue?',
+                        'Which products are overstocked?', 'Which customers generate the most revenue?',
+                        'Which suppliers have pending POs?',
+                    ],
+                }))
+
         except Exception as e:
-            logger.error(f"Ask AI Error - Company: {company.id if company else 'None'}, Intent: {q_lower}, Error: {str(e)}")
+            logger.error(f'Ask AI Error \u2014 company: {company.id if company else "None"}, intent: {intent}, error: {e}')
             logger.error(traceback.format_exc())
-            
             return Response(_validate_response({
-                "question": question,
-                "short_answer": "An internal error occurred while processing your request.",
-                "explanation": "Our intelligence engine encountered an unexpected error while querying your data. The issue has been logged for our engineering team.",
-                "recommendation": "Please try asking your question differently or check back later.",
-                "source": "System",
-                "confidence": "0%",
-                "suggested_actions": [],
-                "follow_up_suggestions": []
+                'question': question,
+                'short_answer': 'An internal error occurred while investigating your question.',
+                'explanation': 'The investigation engine encountered an unexpected error. Please try rephrasing your question.',
+                'numbers': [], 'evidence': [], 'reasoning_type': 'factual',
+                'recommendation': 'Try asking your question differently.',
+                'source': 'System', 'confidence': '0%', 'context_hint': None, 'suggested_actions': [], 'follow_up_suggestions': [],
             }), status=500)

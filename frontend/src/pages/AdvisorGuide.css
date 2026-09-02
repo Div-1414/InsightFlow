@@ -1,0 +1,85 @@
+/* ============================================================================
+   AdvisorGuide.css — AI Business Advisor User Guide
+   Sprint 19.3
+   ============================================================================ */
+.advisor-guide-root {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 0 16px 60px;
+}
+.guide-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 2px solid #e9ecef;
+  padding-bottom: 20px;
+  margin-bottom: 32px;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.guide-header h1 { font-size: 1.75rem; font-weight: 700; margin: 0; }
+.guide-back-btn {
+  font-size: 0.88rem; color: #6c757d; text-decoration: none;
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 16px; border-radius: 20px; border: 1px solid #dee2e6;
+  background: #f8f9fa; transition: all 0.15s; white-space: nowrap;
+}
+.guide-back-btn:hover { background: #e9ecef; color: #343a40; text-decoration: none; }
+.guide-layout { display: flex; gap: 40px; align-items: flex-start; }
+.guide-toc {
+  width: 220px; flex-shrink: 0; position: sticky; top: 20px;
+}
+.guide-toc h6 {
+  font-size: 0.7rem; text-transform: uppercase; letter-spacing: 1px;
+  color: #adb5bd; font-weight: 700; margin-bottom: 12px;
+}
+.guide-toc a {
+  display: block; font-size: 0.84rem; color: #6c757d; text-decoration: none;
+  padding: 5px 0 5px 12px; border-left: 2px solid transparent; transition: all 0.15s;
+}
+.guide-toc a:hover { color: #0d6efd; border-left-color: #0d6efd; text-decoration: none; }
+.guide-content { flex: 1; min-width: 0; }
+.guide-section { margin-bottom: 48px; scroll-margin-top: 24px; }
+.guide-section h2 {
+  font-size: 1.2rem; font-weight: 700; margin-bottom: 12px;
+  padding-bottom: 8px; border-bottom: 1px solid #f0f0f0; color: #212529;
+}
+.guide-section p, .guide-section li { font-size: 0.95rem; line-height: 1.75; color: #495057; }
+.guide-section ul { padding-left: 20px; margin-bottom: 12px; }
+.guide-distinction { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 20px 0; }
+.guide-distinction-card { border-radius: 12px; padding: 20px 24px; border: 1px solid #e9ecef; }
+.guide-distinction-card.advisor { background: #fff8ec; border-color: #f9c74f; }
+.guide-distinction-card.askai   { background: #eef4ff; border-color: #90b8f8; }
+.guide-distinction-card h5 {
+  font-size: 0.88rem; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.8px; margin-bottom: 8px;
+}
+.guide-distinction-card.advisor h5 { color: #d97706; }
+.guide-distinction-card.askai h5   { color: #1a73e8; }
+.guide-distinction-card p { font-size: 0.9rem; color: #374151; margin: 0; }
+.guide-examples { background: #f8f9fa; border-radius: 12px; padding: 16px 20px; margin-top: 12px; }
+.guide-examples h6 {
+  font-size: 0.78rem; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.8px; color: #0d6efd; margin-bottom: 10px;
+}
+.guide-examples .example-q {
+  font-size: 0.87rem; color: #495057; padding: 5px 0;
+  border-bottom: 1px dashed #dee2e6; display: flex; align-items: center; gap: 8px;
+}
+.guide-examples .example-q:last-child { border: none; }
+.guide-note {
+  background: #e8f4fd; border-left: 4px solid #0d6efd;
+  border-radius: 0 8px 8px 0; padding: 12px 16px;
+  margin: 16px 0; font-size: 0.88rem; color: #1a5276;
+}
+.guide-warning {
+  background: #fff3cd; border-left: 4px solid #ffc107;
+  border-radius: 0 8px 8px 0; padding: 12px 16px;
+  margin: 16px 0; font-size: 0.88rem; color: #856404;
+}
+.guide-footer { border-top: 1px solid #e9ecef; padding-top: 24px; margin-top: 48px; text-align: center; }
+@media (max-width: 768px) {
+  .guide-layout { flex-direction: column; gap: 24px; }
+  .guide-toc { width: 100%; position: static; display: none; }
+  .guide-distinction { grid-template-columns: 1fr; }
+}

@@ -58,6 +58,7 @@ const Suppliers = lazy(() => import('./pages/Suppliers'));
 const StockMovements = lazy(() => import('./pages/StockMovements'));
 const AnalyticsDashboard = lazy(() => import('./pages/AnalyticsDashboard'));
 const BusinessAdvisor = lazy(() => import('./pages/BusinessAdvisor'));
+const AdvisorGuide    = lazy(() => import('./pages/AdvisorGuide'));    // Sprint 19.3
 const Datasets = lazy(() => import('./pages/Datasets'));
 const Forecasts = lazy(() => import('./pages/Forecasts'));
 const CompanySubscription = lazy(() => import('./pages/CompanySubscription'));
@@ -172,9 +173,10 @@ function App() {
                       <Route path="suite-treasury" element={withSuspense(SuiteTreasuryDashboard)} />
                     </Route>
 
-                    {/* AI Business Advisor */}
+                    {/* AI Business Advisor — Sprint 19.3: guide shares the same access gate */}
                     <Route element={<FeatureRoute requiredFeature="business_advisor" />}>
-                      <Route path="advisor" element={withSuspense(BusinessAdvisor)} />
+                      <Route path="advisor"       element={withSuspense(BusinessAdvisor)} />
+                      <Route path="advisor-guide" element={withSuspense(AdvisorGuide)} />
                     </Route>
 
                     {/* Analytics Module */}

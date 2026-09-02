@@ -1,48 +1,90 @@
-.advisor-layout {
+/* ==========================================================================
+   BusinessAdvisor.css  -- Sprint 19.1 Dedicated Workspace Layout
+   Strategy: "breakout" the advisor workspace from CompanyLayout pf-layout-scroll
+   padding (28px top/left/right, 20px bottom) so the Advisor fills the full
+   available content area.  ALL changes are scoped to .advisor-workspace.
+   No shared layout file is touched.
+   ========================================================================== */
+
+/* -- 1. Workspace Shell (breakout from pf-layout-scroll padding) ----------- */
+.advisor-workspace {
+  margin: -28px -28px -20px -28px;
+  min-height: calc(100vh - 60px);
   display: flex;
-  min-height: calc(100vh - 70px);
+  flex-direction: row;
   background-color: #f8fafc;
-  font-family: 'Inter', -apple-system, sans-serif;
+  font-family: "Inter", -apple-system, sans-serif;
+  overflow-x: hidden;
 }
 
-.advisor-layout.dark-mode {
+.advisor-workspace.dark-mode {
   background-color: #0f172a;
   color: #f8fafc;
 }
 
-/* Sidebar Navigation */
-.advisor-sidebar {
-  width: 280px;
-  background: white;
+/* -- 2. Advisor Navigation Panel (left column) ----------------------------- */
+.advisor-nav-panel {
+  width: 240px;
+  min-width: 240px;
+  flex-shrink: 0;
+  background: #ffffff;
   border-right: 1px solid #e2e8f0;
   padding: 1.5rem 1rem;
   display: flex;
   flex-direction: column;
   position: sticky;
-  top: 70px;
-  height: calc(100vh - 70px);
+  top: 0;
+  height: calc(100vh - 60px);
+  overflow-y: auto;
+  overflow-x: hidden;
   z-index: 10;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(99, 102, 241, 0.15) transparent;
 }
+.advisor-nav-panel::-webkit-scrollbar { width: 4px; }
+.advisor-nav-panel::-webkit-scrollbar-track { background: transparent; }
+.advisor-nav-panel::-webkit-scrollbar-thumb { background: rgba(99,102,241,0.2); border-radius: 4px; }
 
-.advisor-sidebar.dark {
+.advisor-nav-panel.dark {
   background: #1e293b;
   border-right: 1px solid #334155;
 }
 
+/* -- 3. Advisor Content Panel (right column, scrolls with page) ------------ */
+.advisor-content-panel {
+  flex: 1;
+  min-width: 0;
+  padding: 2rem 2.5rem;
+  overflow-x: hidden;
+}
+
+/* -- 4. Sidebar Header ----------------------------------------------------- */
 .sidebar-header {
   display: flex;
   align-items: center;
   gap: 12px;
   margin-bottom: 2rem;
   padding-left: 0.5rem;
+  overflow: hidden; /* prevent overflow */
 }
 
 .sidebar-header h5 {
   margin: 0;
   font-weight: 700;
   letter-spacing: -0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
+/* Ensure the inner flex wrapper (h5 + guide button) fills available space */
+.sidebar-header > div {
+  min-width: 0;
+  flex: 1;
+}
+
+/* -- 5. AI Icon Animation -------------------------------------------------- */
 .ai-icon-pulse {
   width: 40px;
   height: 40px;
@@ -55,56 +97,59 @@
   font-size: 1.2rem;
   box-shadow: 0 4px 14px rgba(99, 102, 241, 0.4);
   animation: pulse-shadow 2s infinite;
+  flex-shrink: 0;
 }
 
 @keyframes pulse-shadow {
-  0% { box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.4); }
-  70% { box-shadow: 0 0 0 10px rgba(99, 102, 241, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(99, 102, 241, 0); }
+  0%   { box-shadow: 0 0 0 0   rgba(99, 102, 241, 0.4); }
+  70%  { box-shadow: 0 0 0 10px rgba(99, 102, 241, 0);   }
+  100% { box-shadow: 0 0 0 0   rgba(99, 102, 241, 0);   }
 }
 
-.advisor-sidebar .nav-link {
+/* -- 6. Nav Links ---------------------------------------------------------- */
+.advisor-nav-panel .nav-link {
   color: #64748b;
   font-weight: 500;
-  padding: 0.8rem 1rem;
+  padding: 0.75rem 1rem;
   border-radius: 10px;
   margin-bottom: 0.25rem;
   display: flex;
   align-items: center;
   transition: all 0.2s ease;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: none;
+  background: transparent;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
 }
 
-.advisor-sidebar.dark .nav-link {
-  color: #94a3b8;
-}
+.advisor-nav-panel.dark .nav-link { color: #94a3b8; }
 
-.advisor-sidebar .nav-link:hover {
+.advisor-nav-panel .nav-link:hover {
   background: #f1f5f9;
   color: #0f172a;
 }
 
-.advisor-sidebar.dark .nav-link:hover {
+.advisor-nav-panel.dark .nav-link:hover {
   background: #334155;
   color: #f8fafc;
 }
 
-.advisor-sidebar .nav-link.active {
+.advisor-nav-panel .nav-link.active {
   background: #eff6ff;
   color: #2563eb;
   font-weight: 600;
 }
 
-.advisor-sidebar.dark .nav-link.active {
+.advisor-nav-panel.dark .nav-link.active {
   background: rgba(59, 130, 246, 0.15);
   color: #60a5fa;
 }
 
-/* Main Content */
-.advisor-main-content {
-  flex-grow: 1;
-  overflow-x: hidden;
-}
-
+/* -- 7. Section / Typography ----------------------------------------------- */
 .section-title {
   font-weight: 800;
   letter-spacing: -0.03em;
@@ -117,10 +162,10 @@
 
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: translateY(0); }
+  to   { opacity: 1; transform: translateY(0); }
 }
 
-/* Glassmorphism Cards */
+/* -- 8. Glassmorphism Cards ------------------------------------------------ */
 .glass-card {
   background: rgba(255, 255, 255, 0.7);
   backdrop-filter: blur(16px);
@@ -137,23 +182,18 @@
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
 }
 
-.glass-card:hover {
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.08);
-}
+.glass-card:hover         { box-shadow: 0 12px 40px rgba(0, 0, 0, 0.08); }
+.dark-mode .glass-card:hover { box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3); }
 
-.dark-mode .glass-card:hover {
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3);
-}
-
-/* Executive Briefing */
+/* -- 9. Executive Briefing ------------------------------------------------- */
 .premium-hero {
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.05), rgba(139, 92, 246, 0.05));
+  background: linear-gradient(135deg, rgba(59,130,246,0.05), rgba(139,92,246,0.05));
   border: 1px solid rgba(59, 130, 246, 0.1);
   padding: 2.5rem;
 }
 
 .dark-mode .premium-hero {
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.1), rgba(139, 92, 246, 0.1));
+  background: linear-gradient(135deg, rgba(59,130,246,0.1), rgba(139,92,246,0.1));
   border: 1px solid rgba(59, 130, 246, 0.2);
 }
 
@@ -175,11 +215,11 @@
   margin-bottom: 1rem;
 }
 
-.bg-soft-primary { background: rgba(59, 130, 246, 0.1); }
-.bg-soft-success { background: rgba(16, 185, 129, 0.1); }
-.bg-soft-warning { background: rgba(245, 158, 11, 0.1); }
-.bg-soft-info { background: rgba(14, 165, 233, 0.1); }
-.bg-soft-danger { background: rgba(239, 68, 68, 0.1); }
+.bg-soft-primary { background: rgba(59,  130, 246, 0.1); }
+.bg-soft-success { background: rgba(16,  185, 129, 0.1); }
+.bg-soft-warning { background: rgba(245, 158, 11,  0.1); }
+.bg-soft-info    { background: rgba(14,  165, 233, 0.1); }
+.bg-soft-danger  { background: rgba(239,  68,  68, 0.1); }
 
 .stat-value {
   font-size: 1.8rem;
@@ -196,25 +236,21 @@
 
 .dark-mode .stat-label { color: #94a3b8; }
 
-/* Timeline */
+/* -- 10. Timeline ---------------------------------------------------------- */
 .timeline-container {
   position: relative;
   padding-left: 2rem;
 }
 
 .timeline-container::before {
-  content: '';
+  content: "";
   position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
+  left: 0; top: 0; bottom: 0;
   width: 2px;
   background: #e2e8f0;
 }
 
-.dark-mode .timeline-container::before {
-  background: #334155;
-}
+.dark-mode .timeline-container::before { background: #334155; }
 
 .timeline-item {
   position: relative;
@@ -225,63 +261,37 @@
   position: absolute;
   left: -2.85rem;
   top: 0;
-  width: 32px;
-  height: 32px;
+  width: 32px; height: 32px;
   border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: flex; align-items: center; justify-content: center;
   border: 4px solid #f8fafc;
 }
 
-.dark-mode .timeline-icon {
-  border-color: #0f172a;
-}
+.dark-mode .timeline-icon { border-color: #0f172a; }
 
-.timeline-content {
-  padding: 1.5rem;
-}
+.timeline-content          { padding: 1.5rem; }
+.timeline-content h6       { font-weight: 700; margin-bottom: 0.5rem; }
+.timeline-content p        { margin: 0; color: #475569; }
+.dark-mode .timeline-content p { color: #cbd5e1; }
 
-.timeline-content h6 {
-  font-weight: 700;
-  margin-bottom: 0.5rem;
-}
-
-.timeline-content p {
-  margin: 0;
-  color: #475569;
-}
-
-.dark-mode .timeline-content p {
-  color: #cbd5e1;
-}
-
-/* Health Score */
+/* -- 11. Health Score ------------------------------------------------------ */
 .health-circle {
-  width: 150px;
-  height: 150px;
+  width: 150px; height: 150px;
   border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 3rem;
-  font-weight: 800;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 3rem; font-weight: 800;
   border: 8px solid;
   box-shadow: inset 0 0 20px rgba(0,0,0,0.05);
 }
 
-.health-circle.excellent { border-color: #10b981; color: #10b981; }
-.health-circle.good { border-color: #3b82f6; color: #3b82f6; }
+.health-circle.excellent       { border-color: #10b981; color: #10b981; }
+.health-circle.good            { border-color: #3b82f6; color: #3b82f6; }
 .health-circle.needs-attention { border-color: #f59e0b; color: #f59e0b; }
-.health-circle.critical { border-color: #ef4444; color: #ef4444; }
+.health-circle.critical        { border-color: #ef4444; color: #ef4444; }
 
-/* Action Center */
-.action-card {
-  border-left: 5px solid transparent;
-}
-.action-card:hover {
-  transform: translateX(5px);
-}
+/* -- 12. Action Center ----------------------------------------------------- */
+.action-card            { border-left: 5px solid transparent; }
+.action-card:hover      { transform: translateX(5px); }
 
 .confidence-badge {
   display: inline-block;
@@ -293,10 +303,8 @@
   font-size: 0.85rem;
 }
 
-/* Insights */
-.insight-block {
-  margin-bottom: 1rem;
-}
+/* -- 13. Insight Blocks (risks & opportunities) ---------------------------- */
+.insight-block  { margin-bottom: 1rem; }
 
 .insight-label {
   display: block;
@@ -310,34 +318,28 @@
 
 .dark-mode .insight-label { color: #94a3b8; }
 
-.opportunity-card {
-  position: relative;
-  overflow: hidden;
-}
+.opportunity-card         { position: relative; overflow: hidden; }
 
 .card-badge {
   position: absolute;
-  top: 1rem;
-  right: 1rem;
+  top: 1rem; right: 1rem;
   padding: 0.25rem 0.75rem;
   border-radius: 20px;
   font-size: 0.8rem;
   font-weight: 600;
 }
 
-.bg-success-soft { background: rgba(16, 185, 129, 0.1); }
-.bg-danger-soft { background: rgba(239, 68, 68, 0.1); }
+.bg-success-soft { background: rgba(16,  185, 129, 0.1); }
+.bg-danger-soft  { background: rgba(239,  68,  68, 0.1); }
 
-/* Chat */
+/* -- 14. Chat / Ask AI ----------------------------------------------------- */
 .ai-avatar {
-  width: 36px;
-  height: 36px;
+  width: 36px; height: 36px;
   border-radius: 50%;
   background: linear-gradient(135deg, #3b82f6, #8b5cf6);
   color: white;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0;
 }
 
 .message-bubble {
@@ -346,17 +348,584 @@
   line-height: 1.5;
 }
 
-/* Loading Screen */
+/* -- 15. Loading Screen ---------------------------------------------------- */
 .advisor-loading-screen {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  height: calc(100vh - 70px);
+  min-height: calc(100vh - 60px);
   background-color: #f8fafc;
 }
 
 .advisor-loading-screen.dark {
   background-color: #0f172a;
   color: white;
+}
+
+/* -- 16. Section wrapper --------------------------------------------------- */
+.advisor-section {
+  padding-bottom: 2rem;
+}
+
+/* -- 17. Responsive -------------------------------------------------------- */
+
+/* Medium desktop: slightly narrower nav panel */
+@media (max-width: 1199px) {
+  .advisor-nav-panel {
+    width: 200px;
+    min-width: 200px;
+    padding: 1.25rem 0.75rem;
+  }
+  .advisor-content-panel {
+    padding: 1.5rem 1.75rem;
+  }
+}
+
+/* Tablet / small laptop: nav becomes a horizontal tab bar at the top */
+@media (max-width: 991px) {
+  .advisor-workspace {
+    flex-direction: column;
+  }
+
+  .advisor-nav-panel {
+    width: 100%;
+    min-width: unset;
+    height: auto;
+    position: static;
+    border-right: none;
+    border-bottom: 1px solid #e2e8f0;
+    padding: 0.75rem 1rem;
+    flex-direction: row;
+    align-items: center;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    flex-wrap: nowrap;
+  }
+  .advisor-nav-panel::-webkit-scrollbar { display: none; }
+
+  .advisor-nav-panel.dark {
+    border-bottom: 1px solid #334155;
+    border-right: none;
+  }
+
+  .advisor-nav-panel .sidebar-header { display: none; }
+
+  .advisor-nav-panel .nav {
+    flex-direction: row !important;
+    flex-wrap: nowrap;
+    gap: 0.25rem;
+  }
+
+  .advisor-nav-panel .nav-link {
+    padding: 0.5rem 0.75rem;
+    font-size: 0.82rem;
+    white-space: nowrap;
+    border-radius: 8px;
+    width: auto;
+  }
+
+  .advisor-content-panel {
+    padding: 1.25rem 1rem;
+  }
+
+  .advisor-nav-panel .badge { display: none; }
+}
+
+/* Phone */
+@media (max-width: 575px) {
+  .advisor-content-panel { padding: 1rem 0.75rem; }
+  .stat-value             { font-size: 1.4rem; }
+}
+
+/* ==========================================================================
+   Card UI Polish — Opportunity & Risk cards
+   ========================================================================== */
+
+/* ── Opportunity Cards ────────────────────────────────────────────────────── */
+.opp-card {
+  border-top: 3px solid #10b981;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.opp-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 16px 40px rgba(16, 185, 129, 0.1);
+}
+
+/* Inline score badge — never overlaps title */
+.opp-score-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.3rem 0.7rem;
+  background: linear-gradient(135deg, rgba(16,185,129,0.12), rgba(5,150,105,0.08));
+  color: #059669;
+  border: 1px solid rgba(16,185,129,0.25);
+  border-radius: 20px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
+  letter-spacing: 0.02em;
+}
+
+/* AI Recommendation block inside opp card */
+.opp-recommendation {
+  background: rgba(16, 185, 129, 0.05);
+  border-left: 3px solid #10b981;
+  border-radius: 0 8px 8px 0;
+  padding: 0.75rem 1rem;
+}
+
+/* ── Risk Cards ────────────────────────────────────────────────────────────── */
+
+/* Base risk card — left accent strip instead of full red border */
+.risk-card {
+  border-left: 4px solid #94a3b8; /* default: slate */
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.risk-card:hover {
+  transform: translateY(-3px);
+}
+
+/* Per-severity left accent colours */
+.risk-card.risk-critical { border-left-color: #ef4444; }
+.risk-card.risk-high     { border-left-color: #f59e0b; }
+.risk-card.risk-medium   { border-left-color: #3b82f6; }
+.risk-card.risk-low      { border-left-color: #10b981; }
+
+/* Priority score badge */
+.risk-score-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.6rem;
+  background: rgba(100, 116, 139, 0.1);
+  color: #475569;
+  border: 1px solid rgba(100, 116, 139, 0.2);
+  border-radius: 12px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Severity badge */
+.risk-severity-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.7rem;
+  border-radius: 12px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+
+.risk-severity-badge.severity-critical {
+  background: rgba(239,68,68,0.12);
+  color: #dc2626;
+  border: 1px solid rgba(239,68,68,0.25);
+}
+.risk-severity-badge.severity-high {
+  background: rgba(245,158,11,0.12);
+  color: #d97706;
+  border: 1px solid rgba(245,158,11,0.25);
+}
+.risk-severity-badge.severity-medium {
+  background: rgba(59,130,246,0.12);
+  color: #2563eb;
+  border: 1px solid rgba(59,130,246,0.25);
+}
+.risk-severity-badge.severity-low {
+  background: rgba(16,185,129,0.12);
+  color: #059669;
+  border: 1px solid rgba(16,185,129,0.25);
+}
+
+/* Business impact — softer than raw text-danger fw-bold */
+.risk-impact-text {
+  color: #b45309;
+  font-weight: 600;
+  font-size: 0.93rem;
+}
+
+.dark-mode .risk-impact-text { color: #fbbf24; }
+
+/* Recommendation block inside risk card */
+.risk-recommendation {
+  background: rgba(248, 250, 252, 0.8);
+  border-left: 3px solid #94a3b8;
+  border-radius: 0 8px 8px 0;
+  padding: 0.75rem 1rem;
+}
+
+.risk-card.risk-critical .risk-recommendation { border-left-color: #ef4444; background: rgba(239,68,68,0.04); }
+.risk-card.risk-high     .risk-recommendation { border-left-color: #f59e0b; background: rgba(245,158,11,0.04); }
+.risk-card.risk-medium   .risk-recommendation { border-left-color: #3b82f6; background: rgba(59,130,246,0.04); }
+.risk-card.risk-low      .risk-recommendation { border-left-color: #10b981; background: rgba(16,185,129,0.04); }
+
+.dark-mode .risk-recommendation { background: rgba(30,41,59,0.5); }
+
+/* ── Shared insight-block spacing ─────────────────────────────────────────── */
+.opp-card  .insight-block,
+.risk-card .insight-block {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid rgba(0,0,0,0.05);
+}
+
+.dark-mode .opp-card  .insight-block,
+.dark-mode .risk-card .insight-block {
+  border-top-color: rgba(255,255,255,0.06);
+}
+
+/* ==========================================================================
+   Sprint 19.2 — Evidence Panel, Confidence Pills, Decision Support Cards
+   All classes are new additions. Nothing above this line is modified.
+   ========================================================================== */
+
+/* -- "Why This Matters" toggle button -------------------------------------- */
+.why-panel-wrapper {
+  border-top: 1px solid rgba(0,0,0,0.08);
+  padding-top: 0.75rem;
+}
+.advisor-workspace.dark-mode .why-panel-wrapper {
+  border-top-color: rgba(255,255,255,0.1);
+}
+
+.why-toggle-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #6366f1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  transition: color 0.15s;
+}
+.why-toggle-btn:hover { color: #4f46e5; }
+.advisor-workspace.dark-mode .why-toggle-btn { color: #818cf8; }
+
+/* -- Expandable "Why This Matters" / "View Supporting Data" panel ---------- */
+.why-panel {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 1rem;
+  margin-top: 0.75rem;
+  animation: fadeSlideIn 0.18s ease;
+}
+.advisor-workspace.dark-mode .why-panel {
+  background: #1e293b;
+  border-color: #334155;
+}
+
+@keyframes fadeSlideIn {
+  from { opacity: 0; transform: translateY(-6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* -- Evidence Grid --------------------------------------------------------- */
+.evidence-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 0.6rem;
+}
+
+.evidence-item {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 0.6rem 0.75rem;
+  text-align: center;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+}
+.advisor-workspace.dark-mode .evidence-item {
+  background: #0f172a;
+  border-color: #334155;
+}
+
+.evidence-value {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: #1e293b;
+  line-height: 1.2;
+  word-break: break-all;
+}
+.advisor-workspace.dark-mode .evidence-value { color: #f1f5f9; }
+
+.evidence-unit {
+  font-size: 0.72rem;
+  color: #64748b;
+  margin-top: 1px;
+}
+
+.evidence-label {
+  font-size: 0.75rem;
+  color: #64748b;
+  margin-top: 4px;
+  font-weight: 500;
+}
+
+/* -- Why Reasoning paragraph ----------------------------------------------- */
+.why-reasoning {
+  font-size: 0.88rem;
+  color: #475569;
+  line-height: 1.55;
+  border-left: 3px solid #6366f1;
+  padding-left: 0.75rem;
+}
+.advisor-workspace.dark-mode .why-reasoning { color: #94a3b8; border-left-color: #818cf8; }
+
+/* -- Confidence Pill ------------------------------------------------------- */
+.confidence-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 20px;
+  border: 1px solid transparent;
+}
+
+.confidence-pill.confidence-high {
+  background: #dcfce7;
+  color: #166534;
+  border-color: #bbf7d0;
+}
+.confidence-pill.confidence-medium {
+  background: #fef9c3;
+  color: #854d0e;
+  border-color: #fef08a;
+}
+.confidence-pill.confidence-low {
+  background: #fee2e2;
+  color: #991b1b;
+  border-color: #fecaca;
+}
+.advisor-workspace.dark-mode .confidence-pill.confidence-high {
+  background: rgba(134,239,172,0.15);
+  color: #86efac;
+  border-color: rgba(134,239,172,0.3);
+}
+.advisor-workspace.dark-mode .confidence-pill.confidence-medium {
+  background: rgba(253,224,71,0.12);
+  color: #fde047;
+  border-color: rgba(253,224,71,0.25);
+}
+.advisor-workspace.dark-mode .confidence-pill.confidence-low {
+  background: rgba(252,165,165,0.12);
+  color: #fca5a5;
+  border-color: rgba(252,165,165,0.25);
+}
+
+/* -- Decision Support Cards ------------------------------------------------ */
+.decision-card {
+  border-radius: 14px;
+  border-left: 4px solid #cbd5e1;
+  position: relative;
+  transition: box-shadow 0.2s, transform 0.15s;
+}
+.decision-card:hover { transform: translateY(-1px); box-shadow: 0 6px 24px rgba(0,0,0,0.08); }
+
+.decision-card.decision-reorder          { border-left-color: #ef4444; }
+.decision-card.decision-review_po        { border-left-color: #f59e0b; }
+.decision-card.decision-po_covers        { border-left-color: #3b82f6; }
+.decision-card.decision-insufficient_data{ border-left-color: #94a3b8; }
+.decision-card.decision-no_action        { border-left-color: #22c55e; }
+
+/* Decision badge */
+.decision-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 20px;
+  white-space: nowrap;
+  letter-spacing: 0.02em;
+}
+.decision-badge-reorder      { background: #fee2e2; color: #991b1b; }
+.decision-badge-review       { background: #fef3c7; color: #92400e; }
+.decision-badge-covered      { background: #dbeafe; color: #1e40af; }
+.decision-badge-insufficient { background: #f1f5f9; color: #475569; }
+.decision-badge-ok           { background: #dcfce7; color: #166534; }
+
+/* Metrics mini-row */
+.decision-metrics-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+.decision-metric {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 0.4rem 0.75rem;
+  min-width: 72px;
+  flex: 1;
+}
+.advisor-workspace.dark-mode .decision-metric {
+  background: #1e293b;
+  border-color: #334155;
+}
+.dm-value {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #1e293b;
+  line-height: 1.3;
+}
+.advisor-workspace.dark-mode .dm-value { color: #f1f5f9; }
+.dm-label {
+  font-size: 0.7rem;
+  color: #64748b;
+  margin-top: 2px;
+  text-align: center;
+}
+
+/* Reason, PO note, suggested, lead note */
+.decision-reason {
+  font-size: 0.875rem;
+  color: #475569;
+  line-height: 1.5;
+}
+.advisor-workspace.dark-mode .decision-reason { color: #94a3b8; }
+
+.decision-po-note {
+  font-size: 0.83rem;
+  color: #475569;
+  padding: 4px 0;
+}
+.advisor-workspace.dark-mode .decision-po-note { color: #94a3b8; }
+
+.decision-suggested {
+  font-size: 0.85rem;
+  color: #1e293b;
+}
+.advisor-workspace.dark-mode .decision-suggested { color: #e2e8f0; }
+
+.decision-lead-note {
+  font-size: 0.78rem;
+  padding-top: 4px;
+  border-top: 1px dashed #e2e8f0;
+}
+.advisor-workspace.dark-mode .decision-lead-note { border-top-color: #334155; }
+
+/* ==========================================================================
+   Sprint 19.3 — Ask AI Evidence, Reasoning Type, Guide Link
+   ========================================================================== */
+
+/* --- Reasoning type tag -------------------------------------------------- */
+.reasoning-tag {
+  display: inline-block;
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  padding: 3px 10px;
+  border-radius: 20px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.reasoning-tag-factual {
+  background: #f0f0f0;
+  color: #666;
+  border: 1px solid #ddd;
+}
+.reasoning-tag-comparative {
+  background: #e8f0fe;
+  color: #1a73e8;
+  border: 1px solid #c5d6f7;
+}
+.reasoning-tag-investigative {
+  background: #f3e8fd;
+  color: #7c3aed;
+  border: 1px solid #d8b4fe;
+}
+[data-bs-theme="dark"] .reasoning-tag-factual     { background: #2a2a2a; color: #aaa; border-color: #444; }
+[data-bs-theme="dark"] .reasoning-tag-comparative { background: #1a2744; color: #7fb3f5; border-color: #2d4a7a; }
+[data-bs-theme="dark"] .reasoning-tag-investigative { background: #2d1a44; color: #c084fc; border-color: #5b21b6; }
+
+/* --- Chat evidence expandable section ------------------------------------ */
+.chat-evidence-wrapper {
+  border: 1px solid #e9ecef;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.chat-evidence-toggle {
+  width: 100%;
+  text-align: left;
+  background: #f8f9fa;
+  border: none;
+  padding: 10px 16px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #495057;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.chat-evidence-toggle:hover {
+  background: #e9ecef;
+}
+.chat-evidence-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 1px;
+  background: #e9ecef;
+  border-top: 1px solid #e9ecef;
+}
+.chat-evidence-item {
+  background: #fff;
+  padding: 10px 14px;
+}
+.cev-label {
+  font-size: 0.72rem;
+  color: #6c757d;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-bottom: 2px;
+}
+.cev-value {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: #212529;
+}
+.cev-detail {
+  font-size: 0.75rem;
+  color: #868e96;
+  margin-top: 2px;
+}
+[data-bs-theme="dark"] .chat-evidence-toggle  { background: #2a2a2a; color: #ccc; }
+[data-bs-theme="dark"] .chat-evidence-toggle:hover { background: #333; }
+[data-bs-theme="dark"] .chat-evidence-list   { background: #1a1a1a; }
+[data-bs-theme="dark"] .chat-evidence-item   { background: #242424; }
+[data-bs-theme="dark"] .cev-label  { color: #999; }
+[data-bs-theme="dark"] .cev-value  { color: #f0f0f0; }
+[data-bs-theme="dark"] .cev-detail { color: #777; }
+
+/* --- Advisor Help Link (? icon in sidebar header) ----------------------- */
+.advisor-help-link {
+  background: none;
+  border: none;
+  padding: 4px 6px;
+  color: rgba(255,255,255,0.6);
+  cursor: pointer;
+  border-radius: 6px;
+  font-size: 0.95rem;
+  transition: color 0.15s, background 0.15s;
+  line-height: 1;
+}
+.advisor-help-link:hover {
+  color: #fff;
+  background: rgba(255,255,255,0.15);
 }
