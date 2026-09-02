@@ -4,7 +4,6 @@ from django.utils import timezone
 from datetime import timedelta
 from django.conf import settings
 from .models import User, Company, PricingPlan, Subscription, CompanySettings, EmailTemplate
-from emails.services import EmailService
 from notifications.services import NotificationService
 
 
@@ -54,24 +53,17 @@ def create_company_subscription(sender, instance, created, **kwargs):
             has_analytics=plan.has_analytics
         )
         
-        # Send company creation email using templated email service
+        # ── In-app notification (email sending is handled by the view) ───────────
+        # Welcome and credentials emails are sent in CompanyViewSet.perform_create()
+        # and TrialRequestViewSet.approve() where the full context (temp password,
+        # owner name, plan) is available. Signals must not send auth emails.
         try:
-            EmailService.send_email(
-                company=instance,
-                recipient=instance.email,
-                email_type='welcome',
-                context={
-                    'company_name': instance.name,
-                    'message': f'Your company {instance.name} has been successfully created. Start your 14-day trial now!'
-                }
-            )
-            # Create in-app system notification
             NotificationService.send_notification(
                 company=instance,
                 receiver_user=None,
                 notification_type='system',
                 category='system',
-                title='Company Trial Registered',
+                title='Company Registered',
                 message=f'Welcome! Your company {instance.name} has been registered. All features are enabled for your 14-day trial.',
                 source_module='accounts',
                 send_email=False

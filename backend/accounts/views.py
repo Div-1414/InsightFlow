@@ -260,6 +260,7 @@ class PasswordResetRequestView(generics.GenericAPIView):
 
         # ── Step 6: Send the temporary password via EmailService ──────────────
         try:
+            from django.conf import settings as django_settings
             EmailService.send_email(
                 company=getattr(user, 'company', None),
                 recipient=user.email,
@@ -271,7 +272,7 @@ class PasswordResetRequestView(generics.GenericAPIView):
                     'username': user.email,
                     'temp_password': temp_password,
                     'subject': 'Your Temporary Password — InsightFlow',
-                    'cta_url': 'http://localhost:3000/company/login',
+                    'cta_url': f"{django_settings.FRONTEND_URL}/company/login",
                     'cta_text': 'Login with Temporary Password',
                 }
             )
@@ -437,13 +438,20 @@ class CompanyViewSet(viewsets.ModelViewSet):
                     password=pwd
                 )
 
-                # Send email credentials confirmation
+                # ── Email 1: Welcome (no password) ───────────────────────────────
                 try:
-                    from django.conf import settings
+                    from django.conf import settings as django_settings
                     from emails.services import EmailService
-                    
-                    plan_name = company.subscription.plan.name if hasattr(company, 'subscription') and company.subscription.plan else 'Standard'
-                    
+                    import logging as _logging
+                    _log = _logging.getLogger(__name__)
+
+                    plan_name = (
+                        company.subscription.plan.name
+                        if hasattr(company, 'subscription') and company.subscription.plan
+                        else 'Standard'
+                    )
+                    login_url = f"{django_settings.FRONTEND_URL}/company/login"
+
                     EmailService.send_email(
                         company=company,
                         recipient=company.email,
@@ -452,18 +460,46 @@ class CompanyViewSet(viewsets.ModelViewSet):
                             'company_name': company.name,
                             'owner_name': owner_name or company.name,
                             'username': company.email,
-                            'temp_password': pwd,
                             'plan_name': plan_name,
                             'status': company.status,
                             'date_created': company.created_at.strftime('%Y-%m-%d'),
-                            'show_credentials': True,
-                            'show_security_notice': True,
-                            'cta_url': 'http://localhost:3000/login',
-                            'cta_text': 'Login to InsightFlow'
+                            'cta_url': login_url,
+                            'cta_text': 'Go to Login',
                         }
                     )
-                except Exception:
-                    pass
+                except Exception as _e:
+                    import logging as _logging
+                    _logging.getLogger(__name__).error(
+                        f"Welcome email failed for new company {company.email}: {_e}"
+                    )
+
+                # ── Email 2: Login Credentials (separate, clearly identified) ────
+                try:
+                    from django.conf import settings as django_settings
+                    from emails.services import EmailService
+                    login_url = f"{django_settings.FRONTEND_URL}/company/login"
+
+                    EmailService.send_email(
+                        company=company,
+                        recipient=company.email,
+                        email_type='password_reset',
+                        context={
+                            'owner_name': owner_name or company.name,
+                            'username': company.email,
+                            'temp_password': pwd,
+                            'show_credentials': True,
+                            'show_security_notice': True,
+                            'cta_url': login_url,
+                            'cta_text': 'Login to InsightFlow',
+                            'subject': 'Your InsightFlow Login Credentials',
+                        }
+                    )
+                except Exception as _e:
+                    import logging as _logging
+                    _logging.getLogger(__name__).error(
+                        f"Credentials email failed for new company {company.email}: {_e}"
+                    )
+
         return company
 
 
@@ -1856,10 +1892,11 @@ class TrialRequestViewSet(viewsets.ModelViewSet):
             password=temp_pwd
         )
 
-        # Send activation credentials email
+        # ── Email 1: Welcome (no password) ───────────────────────────────────────
         try:
-            from django.conf import settings
+            from django.conf import settings as django_settings
             from emails.services import EmailService
+            login_url = f"{django_settings.FRONTEND_URL}/company/login"
             EmailService.send_email(
                 company=company,
                 recipient=trial.email,
@@ -1868,19 +1905,46 @@ class TrialRequestViewSet(viewsets.ModelViewSet):
                     'company_name': trial.company_name,
                     'owner_name': trial.contact_person,
                     'username': trial.email,
-                    'temp_password': temp_pwd,
                     'plan_name': 'Trial Plan',
                     'status': 'trial',
                     'date_created': company.created_at.strftime('%Y-%m-%d'),
-                    'show_credentials': True,
-                    'show_security_notice': True,
-                    'cta_url': 'http://localhost:3000/login',
-                    'cta_text': 'Login to InsightFlow',
-                    'message': 'Your trial account has been approved and activated. Use the credentials below to log in.'
+                    'cta_url': login_url,
+                    'cta_text': 'Go to Login',
+                    'message': 'Your trial account has been approved and activated.',
                 }
             )
-        except Exception:
-            pass
+        except Exception as _e:
+            import logging as _logging
+            _logging.getLogger(__name__).error(
+                f"Welcome email failed for trial approval {trial.email}: {_e}"
+            )
+
+        # ── Email 2: Login Credentials (separate, clearly identified) ────────────
+        try:
+            from django.conf import settings as django_settings
+            from emails.services import EmailService
+            login_url = f"{django_settings.FRONTEND_URL}/company/login"
+            EmailService.send_email(
+                company=company,
+                recipient=trial.email,
+                email_type='password_reset',
+                context={
+                    'owner_name': trial.contact_person,
+                    'username': trial.email,
+                    'temp_password': temp_pwd,
+                    'show_credentials': True,
+                    'show_security_notice': True,
+                    'cta_url': login_url,
+                    'cta_text': 'Login to InsightFlow',
+                    'subject': 'Your InsightFlow Login Credentials',
+                }
+            )
+        except Exception as _e:
+            import logging as _logging
+            _logging.getLogger(__name__).error(
+                f"Credentials email failed for trial approval {trial.email}: {_e}"
+            )
+
 
         return Response({'status': 'trial approved'})
 

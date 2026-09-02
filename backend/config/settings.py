@@ -201,6 +201,10 @@ DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', '')
 PLATFORM_NAME = os.getenv('PLATFORM_NAME', 'InsightFlow')
 PLATFORM_TAGLINE = os.getenv('PLATFORM_TAGLINE', 'AI-Powered Business Intelligence')
 
+# Frontend URL — used for CTA buttons in transactional emails (password reset, welcome, etc.)
+# Set this in .env for each deployment environment.
+FRONTEND_URL = os.getenv('FRONTEND_URL', 'http://localhost:3000')
+
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,

@@ -17,7 +17,10 @@ _EMAIL_DEFAULTS = {
         'subject': 'Welcome to InsightFlow — Your Account is Ready',
         'intro': 'Dear {{ owner_name }},<br><br>'
                  'Welcome to InsightFlow. Your company "{{ company_name }}" has been '
-                 'successfully registered. Please use the credentials below to access your dashboard.',
+                 'successfully registered on the <strong>{{ plan_name }}</strong> plan.<br><br>'
+                 'Your login credentials have been sent to you in a separate email. '
+                 'Please check your inbox for an email with the subject '
+                 '<strong>"Your InsightFlow Login Credentials"</strong>.',
     },
     'account_activated': {
         'subject': 'Your InsightFlow Account Has Been Activated',
