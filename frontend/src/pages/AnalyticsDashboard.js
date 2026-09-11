@@ -9,6 +9,7 @@ import CashFlowCard from '../components/CashFlowCard';
 import AnalyticsFilterBar from '../components/AnalyticsFilterBar';
 import FilterChips from '../components/FilterChips';
 import AnalyticsInsightsPanel from '../components/AnalyticsInsightsPanel';
+import AdvancedChartFilter from '../components/AdvancedChartFilter';
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
 } from 'recharts';
@@ -136,6 +137,15 @@ const AnalyticsDashboard = () => {
   // ── Debounce ref: avoid double-fetching on rapid filter changes ──
   const debounceRef = useRef(null);
 
+  // ── Per-chart advanced filter state (Sprint 14) ──
+  const [chartFilters, setChartFilters] = useState({
+    category_distribution: {},
+    top_products: {},
+    top_customers: {},
+  });
+  const [advFilterDialog, setAdvFilterDialog] = useState({ show: false, chartKey: null });
+
+
   // ── Fetch filter options once on mount ─────────────────────────────
   useEffect(() => {
     setLoadingOptions(true);
@@ -200,6 +210,59 @@ const AnalyticsDashboard = () => {
       }
     }
   }, [filterOptions]);
+
+  // ── Per-chart data fetch (Sprint 14) ────────────────────────────────
+  const fetchChartData = useCallback(async (chartKey, chartSpecificFilters) => {
+    try {
+      // Merge: global filters are the base, chart-specific filters override only the dimensions they set
+      const merged = { ...filters };
+      if (chartSpecificFilters.category_id) merged.category_id = chartSpecificFilters.category_id;
+      if (chartSpecificFilters.supplier_id) merged.supplier_id = chartSpecificFilters.supplier_id;
+      if (chartSpecificFilters.customer_id) merged.customer_id = chartSpecificFilters.customer_id;
+      if (chartSpecificFilters.product_id) merged.product_id = chartSpecificFilters.product_id;
+
+      const qs = buildQueryString(merged);
+      const extras = new URLSearchParams();
+      if (chartSpecificFilters.top_n) extras.set('top_n', chartSpecificFilters.top_n);
+      if (chartSpecificFilters.sort_dir) extras.set('sort_dir', chartSpecificFilters.sort_dir);
+      const extraStr = extras.toString();
+      const fullQs = extraStr ? `${qs}&${extraStr}` : qs;
+
+      const res = await axios.get(`${API_URL}/analytics/data/charts/?${fullQs}`);
+      // Update only the specific chart key in charts state
+      setCharts(prev => {
+        if (!prev) return prev;
+        const updated = { ...prev };
+        if (chartKey === 'category_distribution') updated.category_distribution = res.data.category_distribution;
+        if (chartKey === 'top_products') updated.top_products = res.data.top_products;
+        if (chartKey === 'top_customers') updated.top_customers = res.data.top_customers;
+        return updated;
+      });
+      toast.success('Chart updated with applied filters');
+    } catch {
+      toast.error('Failed to update chart data.');
+    }
+  }, [API_URL, filters]);
+
+  // ── Chart filter dialog handlers ───────────────────────────────────
+  const openAdvancedFilter = (chartKey) => setAdvFilterDialog({ show: true, chartKey });
+  const closeAdvancedFilter = () => setAdvFilterDialog({ show: false, chartKey: null });
+
+  const applyChartFilter = (chartKey, filterConfig) => {
+    setChartFilters(prev => ({ ...prev, [chartKey]: filterConfig }));
+    closeAdvancedFilter();
+    // If filter has any values, re-fetch chart-specific data
+    const hasValues = Object.values(filterConfig).some(v => v !== '' && v !== null && v !== undefined);
+    if (hasValues) {
+      fetchChartData(chartKey, filterConfig);
+    } else {
+      // Reset: re-fetch global data
+      fetchAnalytics(filters);
+    }
+  };
+
+  const handleRefreshChart = () => fetchAnalytics(filters);
+
 
   // ── Export ──────────────────────────────────────────────────────────
   const handleExport = async (format) => {
@@ -424,9 +487,9 @@ const AnalyticsDashboard = () => {
       {/* ── Charts ── */}
       {charts && (
         <>
-          {/* Row 1: Revenue vs Profit Trend + Category */}
+          {/* Row 1: Revenue vs Profit Trend — FULL WIDTH */}
           <div className="row g-4 mb-4">
-            <div className="col-lg-8">
+            <div className="col-12">
               {charts.sales_trend?.length > 0 ? (
                 <div className="card border-0 shadow-sm h-100" style={{ borderRadius: 16, overflow: 'hidden' }}>
                   <div className="card-body">
@@ -439,7 +502,7 @@ const AnalyticsDashboard = () => {
                         Daily view
                       </span>
                     </div>
-                    <ResponsiveContainer width="100%" height={240}>
+                    <ResponsiveContainer width="100%" height={260}>
                       <AreaChart data={charts.sales_trend} margin={{ top: 5, right: 10, left: 0, bottom: 5 }}>
                         <defs>
                           <linearGradient id="revGrad" x1="0" y1="0" x2="0" y2="1">
@@ -473,7 +536,11 @@ const AnalyticsDashboard = () => {
                 </div>
               ) : <EmptyChart icon="fa-chart-area" message="No revenue trend data for the selected filters and date range." />}
             </div>
-            <div className="col-lg-4">
+          </div>
+
+          {/* Row 2: Revenue by Category (Donut) + Top Products */}
+          <div className="row g-4 mb-4">
+            <div className="col-lg-6">
               {charts.category_distribution?.length > 0
                 ? <SmartChart
                     title="Revenue by Category"
@@ -483,36 +550,47 @@ const AnalyticsDashboard = () => {
                     defaultType="Pie"
                     typeHint={false}
                     onDataClick={(entry) => handleChartClick('category', entry)}
+                    onRefresh={handleRefreshChart}
+                    onAdvancedFilter={() => openAdvancedFilter('category_distribution')}
+                    chartFilters={chartFilters.category_distribution}
                   />
                 : <EmptyChart icon="fa-chart-pie" message="No category data for the selected filters." />}
             </div>
-          </div>
-
-          {/* Row 2: Top Products + Top Customers */}
-          <div className="row g-4 mb-4">
             <div className="col-lg-6">
               {charts.top_products?.length > 0
                 ? <SmartChart
-                    title="Top 5 Products by Revenue"
+                    title="Top Products by Revenue"
                     data={charts.top_products}
                     dataKey="revenue"
                     nameKey="product"
                     defaultType="Bar"
                     typeHint={false}
+                    legendDefault={false}
                     onDataClick={(entry) => handleChartClick('product', entry)}
+                    onRefresh={handleRefreshChart}
+                    onAdvancedFilter={() => openAdvancedFilter('top_products')}
+                    chartFilters={chartFilters.top_products}
                   />
                 : <EmptyChart icon="fa-box" message="No product data for the selected filters." />}
             </div>
+          </div>
+
+          {/* Row 3: Top Customers */}
+          <div className="row g-4 mb-4">
             <div className="col-lg-6">
               {charts.top_customers?.length > 0
                 ? <SmartChart
-                    title="Top 5 Customers by Revenue"
+                    title="Top Customers by Revenue"
                     data={charts.top_customers}
                     dataKey="revenue"
                     nameKey="customer"
                     defaultType="Bar"
                     typeHint={false}
+                    legendDefault={false}
                     onDataClick={(entry) => handleChartClick('customer', entry)}
+                    onRefresh={handleRefreshChart}
+                    onAdvancedFilter={() => openAdvancedFilter('top_customers')}
+                    chartFilters={chartFilters.top_customers}
                   />
                 : <EmptyChart icon="fa-user-group" message="No customer data for the selected filters." />}
             </div>
@@ -580,6 +658,18 @@ const AnalyticsDashboard = () => {
           </button>
         </div>
       )}
+
+      {/* ── Advanced Chart Filter Dialog (Sprint 14) ── */}
+      <AdvancedChartFilter
+        show={advFilterDialog.show}
+        onClose={closeAdvancedFilter}
+        onApply={(filterConfig) => applyChartFilter(advFilterDialog.chartKey, filterConfig)}
+        chartKey={advFilterDialog.chartKey}
+        filterOptions={filterOptions}
+        currentFilters={chartFilters[advFilterDialog.chartKey] || {}}
+        globalFilters={filters}
+        apiUrl={API_URL}
+      />
 
     </div>
   );

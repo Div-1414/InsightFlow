@@ -1287,6 +1287,16 @@ class AnalyticsDataViewSet(viewsets.ViewSet):
         company = request.user.company
         source = request.query_params.get('source', 'insightflow')
         f = self._get_dates(request)
+        # Sprint 14: Configurable top-N and sort direction
+        top_n_raw = request.query_params.get('top_n', None)
+        top_n = None
+        if top_n_raw:
+            try:
+                top_n = max(1, min(int(top_n_raw), 50))
+            except (ValueError, TypeError):
+                pass
+        sort_dir = request.query_params.get('sort_dir', 'desc')
+        ascending = sort_dir == 'asc'
         start, end = f['start'], f['end']
         product_id  = f['product_id']
         category_id = f['category_id']
@@ -1390,15 +1400,18 @@ class AnalyticsDataViewSet(viewsets.ViewSet):
         sales_trend = trend.rename(columns={'date_str': 'date'}).to_dict('records')
 
         # ── Top Products (existing — revenue-based) ───────────────────────────
-        prod = df.groupby('product').agg({'revenue': 'sum'}).reset_index().sort_values('revenue', ascending=False).head(5)
+        prod = df.groupby('product').agg({'revenue': 'sum'}).reset_index().sort_values('revenue', ascending=ascending).head(top_n or 5)
         top_products = prod.to_dict('records')
 
         # ── Top Customers ─────────────────────────────────────────────────────
-        cust = df.groupby('customer').agg({'revenue': 'sum'}).reset_index().sort_values('revenue', ascending=False).head(5)
+        cust = df.groupby('customer').agg({'revenue': 'sum'}).reset_index().sort_values('revenue', ascending=ascending).head(top_n or 5)
         top_customers = cust.to_dict('records')
 
         # ── Category Distribution ─────────────────────────────────────────────
         cat = df.groupby('category').agg({'revenue': 'sum'}).reset_index()
+        cat = cat.sort_values('revenue', ascending=ascending)
+        if top_n:
+            cat = cat.head(top_n)
         category_distribution = cat.rename(columns={'category': 'name', 'revenue': 'value'}).to_dict('records')
 
         # ── Sprint 13.3: Product Profitability Analytics ──────────────────────
@@ -1472,29 +1485,48 @@ class AnalyticsDataViewSet(viewsets.ViewSet):
         """Returns all selectable filter options scoped to the authenticated company.
         Used by the frontend to populate Product, Category, Customer, Supplier dropdowns.
         Strict tenant isolation — only this company's data is returned.
+
+        Sprint 14.5: Accepts optional cascading context params (category_id, supplier_id,
+        product_id) to narrow returned options for interconnected BI-style filtering.
+        When no context params are provided, returns the same full lists as before.
         """
         company = request.user.company
+
+        # Sprint 14.5: Cascading filter context
+        ctx_category_id = request.query_params.get('category_id', None)
+        ctx_supplier_id = request.query_params.get('supplier_id', None)
+        ctx_product_id  = request.query_params.get('product_id', None)
 
         from sales.models import Customer
         from inventory.models import Product, Category, Supplier
 
-        products = list(
-            Product.objects.filter(company=company, is_active=True)
-            .order_by('name')
-            .values('id', 'name', 'sku')
-        )
-        categories = list(
-            Category.objects.filter(company=company)
-            .order_by('name')
-            .values('id', 'name')
-        )
+        # --- Products: narrowed by category and/or supplier ---
+        product_qs = Product.objects.filter(company=company, is_active=True)
+        if ctx_category_id:
+            product_qs = product_qs.filter(category_id=ctx_category_id)
+        if ctx_supplier_id:
+            product_qs = product_qs.filter(supplier_id=ctx_supplier_id)
+        products = list(product_qs.order_by('name').values('id', 'name', 'sku'))
+
+        # --- Categories: narrowed by product (reverse lookup) ---
+        category_qs = Category.objects.filter(company=company)
+        if ctx_product_id:
+            product = Product.objects.filter(company=company, id=ctx_product_id).first()
+            if product and product.category_id:
+                category_qs = category_qs.filter(id=product.category_id)
+        categories = list(category_qs.order_by('name').values('id', 'name'))
+
+        # --- Suppliers: narrowed by product (reverse lookup) ---
+        supplier_qs = Supplier.objects.filter(company=company, is_active=True)
+        if ctx_product_id:
+            product = Product.objects.filter(company=company, id=ctx_product_id).first()
+            if product and product.supplier_id:
+                supplier_qs = supplier_qs.filter(id=product.supplier_id)
+        suppliers = list(supplier_qs.order_by('name').values('id', 'name'))
+
+        # --- Customers: NOT cascaded (no direct FK to Category/Product/Supplier) ---
         customers = list(
             Customer.objects.filter(company=company, is_active=True)
-            .order_by('name')
-            .values('id', 'name')
-        )
-        suppliers = list(
-            Supplier.objects.filter(company=company, is_active=True)
             .order_by('name')
             .values('id', 'name')
         )
