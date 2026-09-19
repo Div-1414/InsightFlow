@@ -5,7 +5,7 @@ import { useDialog } from '../components/ui/InsightDialog';
 import { toastUtils as toast } from '../components/ui/InsightToast';
 import EmptyState from '../components/EmptyState';
 import { useTheme } from '../context/ThemeContext';
-import { Dropdown } from 'react-bootstrap';
+import { Dropdown, Modal, Button, Accordion } from 'react-bootstrap';
 
 const CustomToggle = React.forwardRef(({ children, onClick }, ref) => (
   <button
@@ -21,23 +21,62 @@ const CustomToggle = React.forwardRef(({ children, onClick }, ref) => (
   </button>
 ));
 
-const EMPLOYEE_ROLES = [
-  { value: 'staff', label: 'Staff' },
-  { value: 'manager', label: 'Manager' },
-  { value: 'inventory_manager', label: 'Inventory Manager' },
-  { value: 'sales_manager', label: 'Sales Manager' },
-  { value: 'analytics_manager', label: 'Analytics Manager' },
-];
-
-const DEPARTMENTS = [
-  { value: 'management', label: 'Management' },
-  { value: 'sales', label: 'Sales' },
-  { value: 'inventory', label: 'Inventory & Operations' },
-  { value: 'analytics', label: 'Data & Analytics' },
-  { value: 'support', label: 'Customer Support' },
-  { value: 'finance', label: 'Finance' },
-  { value: 'hr', label: 'Human Resources' },
-  { value: 'other', label: 'Other' },
+const PERMISSION_GROUPS = [
+    {
+        title: 'Sales & Customers',
+        key: 'sales',
+        perms: [
+            { id: 'view_sales', label: 'View Sales' },
+            { id: 'manage_sales', label: 'Manage Sales (Create/Edit/Cancel)' },
+            { id: 'view_customers', label: 'View Customers' },
+            { id: 'manage_customers', label: 'Manage Customers' },
+        ]
+    },
+    {
+        title: 'Inventory & Operations',
+        key: 'inventory',
+        perms: [
+            { id: 'view_inventory', label: 'View Inventory (Catalog)' },
+            { id: 'manage_inventory', label: 'Manage Inventory (Products)' },
+            { id: 'manage_stock', label: 'Manage Stock (Adjustments/Transfers)' },
+            { id: 'manage_warehouses', label: 'Manage Warehouses' },
+        ]
+    },
+    {
+        title: 'Purchases & Suppliers',
+        key: 'purchases',
+        perms: [
+            { id: 'view_purchases', label: 'View Purchases' },
+            { id: 'manage_purchases', label: 'Manage Purchases' },
+            { id: 'view_suppliers', label: 'View Suppliers' },
+            { id: 'manage_suppliers', label: 'Manage Suppliers' },
+        ]
+    },
+    {
+        title: 'Treasury & Finance (Suite)',
+        key: 'treasury',
+        perms: [
+            { id: 'view_treasury', label: 'View Treasury' },
+            { id: 'manual_treasury', label: 'Manual Treasury Entry (Deposit/Withdrawal)' },
+        ]
+    },
+    {
+        title: 'Analytics & Reporting',
+        key: 'analytics',
+        perms: [
+            { id: 'view_analytics', label: 'View Analytics' },
+            { id: 'view_reports', label: 'View Reports' },
+            { id: 'view_business_advisor', label: 'View Business Advisor' },
+        ]
+    },
+    {
+        title: 'Team Management',
+        key: 'team',
+        perms: [
+            { id: 'view_team', label: 'View Team' },
+            { id: 'manage_team', label: 'Manage Team (Invite/Disable)' },
+        ]
+    }
 ];
 
 const UserManagement = () => {
@@ -47,23 +86,25 @@ const UserManagement = () => {
   
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
-  
   const [search, setSearch] = useState('');
-  const [departmentFilter, setDepartmentFilter] = useState('');
-  const [roleFilter, setRoleFilter] = useState('');
   
-  const [selectedIds, setSelectedIds] = useState(new Set());
+  // Seat state
+  const [seatRequests, setSeatRequests] = useState([]);
+  const [seatPricing, setSeatPricing] = useState(500); // Default
+  const [showSeatModal, setShowSeatModal] = useState(false);
+  const [requestQuantity, setRequestQuantity] = useState(1);
   
+  // Drawer
   const [showDrawer, setShowDrawer] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
-  
   const [formData, setFormData] = useState({
     first_name: '', last_name: '', email: '', phone: '',
-    role: 'company_employee', employee_role: 'staff', department: 'other', designation: '', password: ''
+    role: 'company_employee', password: '', permissions: {}
   });
 
   useEffect(() => {
     fetchUsers();
+    fetchSeatData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -71,12 +112,43 @@ const UserManagement = () => {
     try {
       const response = await axios.get(`${API_URL}/accounts/users/`);
       setUsers(response.data?.results || response.data || []);
-      setSelectedIds(new Set());
     } catch (error) {
       console.error('Failed to fetch users:', error);
     } finally {
       setLoading(false);
     }
+  };
+  
+  const fetchSeatData = async () => {
+      try {
+          const res = await axios.get(`${API_URL}/accounts/employee-seat-requests/`);
+          setSeatRequests(res.data?.results || res.data || []);
+      } catch(e) {}
+  };
+
+  const getEffectiveCapacity = () => {
+      if(!currentUser?.company_plan_name) return 0;
+      const base = currentUser.company_plan_name.toLowerCase().includes('suite') ? 4 : 2;
+      const extra = seatRequests.filter(r => r.status === 'approved').reduce((acc, r) => acc + (r.approved_quantity || 0), 0);
+      return base + extra;
+  };
+  
+  const getActiveCount = () => {
+      return users.filter(u => u.is_active && u.role === 'company_employee').length;
+  };
+  
+  const getAvailableSeats = () => {
+      return Math.max(0, getEffectiveCapacity() - getActiveCount());
+  };
+
+  const handleTogglePermission = (permId) => {
+      setFormData(prev => ({
+          ...prev,
+          permissions: {
+              ...prev.permissions,
+              [permId]: !prev.permissions[permId]
+          }
+      }));
   };
 
   const handleSubmit = async (e) => {
@@ -94,40 +166,14 @@ const UserManagement = () => {
       setShowDrawer(false);
       fetchUsers();
     } catch (error) {
-      if (error.response && error.response.data) {
-        const data = error.response.data;
-        if (data.detail) {
-          toast.error(data.detail);
-        } else if (typeof data === 'object') {
-          // Display DRF field validation errors
-          Object.keys(data).forEach(key => {
-            const msgs = Array.isArray(data[key]) ? data[key].join(' ') : data[key];
-            toast.error(`${key}: ${msgs}`);
-          });
-        } else {
-          toast.error('Failed to save employee');
-        }
+      if (error.response?.data?.detail) {
+          toast.error(error.response.data.detail);
       } else {
-        toast.error('Failed to save employee');
+          toast.error('Failed to save employee');
       }
     }
   };
 
-  const handleDelete = async (id) => {
-    const confirmed = await showDanger({
-      title: 'Delete Employee',
-      description: 'Are you sure you want to delete this employee?'
-    });
-    if (!confirmed) return;
-    try {
-      await axios.delete(`${API_URL}/accounts/users/${id}/`);
-      toast.success('Employee deleted');
-      fetchUsers();
-    } catch (error) {
-      toast.error('Failed to delete employee');
-    }
-  };
-  
   const handleToggleStatus = async (id, currentStatus) => {
     try {
       const action = currentStatus ? 'deactivate' : 'activate';
@@ -135,64 +181,21 @@ const UserManagement = () => {
       toast.success(`Employee ${currentStatus ? 'deactivated' : 'activated'}`);
       fetchUsers();
     } catch (error) {
-      toast.error(error.response?.data?.detail || error.response?.data?.error || 'Failed to update status');
+      toast.error(error.response?.data?.detail || 'Failed to update status');
     }
-  };
-
-  const handleResetPassword = async (id) => {
-    const confirmed = await showConfirm({
-      title: 'Reset Password',
-      description: 'Are you sure you want to reset this employee\'s password? They will receive an email with the new password.',
-      primaryLabel: 'Reset Password'
-    });
-    if (!confirmed) return;
-    try {
-      const res = await axios.post(`${API_URL}/accounts/users/${id}/reset_password/`);
-      toast.success(`Password reset successful. Temporary password: ${res.data.temporary_password}`);
-    } catch (error) {
-      toast.error(error.response?.data?.detail || error.response?.data?.error || 'Failed to reset password');
-    }
-  };
-
-  const handleBulkAction = async (action) => {
-    if (selectedIds.size === 0) return;
-    const confirmed = await showConfirm({
-      title: `Bulk ${action}`,
-      description: `Are you sure you want to ${action} ${selectedIds.size} employees?`,
-      primaryLabel: action === 'delete' ? 'Delete All' : 'Confirm Action'
-    });
-    if (!confirmed) return;
-    
-    try {
-      const promises = Array.from(selectedIds).map(id => {
-        if (action === 'delete') {
-          return axios.delete(`${API_URL}/accounts/users/${id}/`);
-        } else {
-          return axios.post(`${API_URL}/accounts/users/${id}/${action}/`);
-        }
-      });
-      await Promise.all(promises);
-      toast.success(`Bulk ${action} completed`);
-      fetchUsers();
-    } catch (error) {
-      toast.error(`Some bulk actions failed`);
-      fetchUsers();
-    }
-  };
-
-  const toggleSelection = (id) => {
-    const next = new Set(selectedIds);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setSelectedIds(next);
   };
   
-  const toggleAll = () => {
-    if (selectedIds.size === filteredUsers.length) {
-      setSelectedIds(new Set());
-    } else {
-      setSelectedIds(new Set(filteredUsers.map(u => u.id)));
-    }
+  const handleRequestSeats = async () => {
+      try {
+          await axios.post(`${API_URL}/accounts/employee-seat-requests/`, {
+              requested_quantity: requestQuantity
+          });
+          toast.success('Seat request submitted for approval.');
+          setShowSeatModal(false);
+          fetchSeatData();
+      } catch (e) {
+          toast.error(e.response?.data?.detail || 'Failed to request seats. Ensure you do not already have a pending request.');
+      }
   };
 
   const openDrawer = (user = null) => {
@@ -204,50 +207,42 @@ const UserManagement = () => {
         email: user.email || '',
         phone: user.phone || '',
         role: user.role || 'company_employee',
-        employee_role: user.employee_role || 'staff',
-        department: user.department || 'other',
-        designation: user.designation || '',
-        password: ''
+        password: '',
+        permissions: user.permissions || {}
       });
     } else {
       setFormData({
         first_name: '', last_name: '', email: '', phone: '',
         role: isCompanyAdmin() ? 'company_employee' : 'company_admin', 
-        employee_role: 'staff', department: 'other', designation: '', password: ''
+        password: '',
+        permissions: {}
       });
     }
     setShowDrawer(true);
   };
 
-  const getRoleBadge = (u) => {
-    if (u.role === 'platform_owner') return <span className="badge bg-danger">Platform Owner</span>;
-    if (u.role === 'company_admin') return <span className="badge bg-primary">Owner / Admin</span>;
-    
-    const roleLabel = EMPLOYEE_ROLES.find(r => r.value === u.employee_role)?.label || 'Staff';
-    return <span className="badge bg-info text-dark">{roleLabel}</span>;
-  };
-
-  const filteredUsers = users.filter(u => {
-    const matchSearch = (u.full_name || `${u.first_name} ${u.last_name}`).toLowerCase().includes(search.toLowerCase()) ||
-                        (u.email || '').toLowerCase().includes(search.toLowerCase());
-    const matchDept = departmentFilter ? u.department === departmentFilter : true;
-    const matchRole = roleFilter ? u.employee_role === roleFilter : true;
-    return matchSearch && matchDept && matchRole;
-  });
+  const filteredUsers = users.filter(u => 
+    (u.full_name || `${u.first_name} ${u.last_name}`).toLowerCase().includes(search.toLowerCase()) ||
+    (u.email || '').toLowerCase().includes(search.toLowerCase())
+  );
 
   return (
     <div className={`pb-4 ${darkMode ? 'text-white' : 'text-dark'}`}>
       <div className="d-flex justify-content-between align-items-center mb-4">
         <div>
           <h2 className="fw-bold mb-1">Employee Management</h2>
-          <p className="text-muted-premium mb-0">Manage your enterprise workforce and access permissions.</p>
+          <p className="text-muted-premium mb-0">Manage your enterprise workforce, access permissions, and seat capacity.</p>
         </div>
-        <button className="btn btn-primary rounded-pill fw-bold px-4 shadow-sm" onClick={() => openDrawer(null)}>
+        <button 
+            className="btn btn-primary rounded-pill fw-bold px-4 shadow-sm" 
+            onClick={() => openDrawer(null)}
+            disabled={!isPlatformOwner() && getAvailableSeats() <= 0}
+        >
           <i className="fa-solid fa-plus me-2"></i> Add Employee
         </button>
       </div>
       
-      {/* Stats Row */}
+      {/* Seat Stats Row */}
       <div className="row g-3 mb-4">
         <div className="col-md-3">
             <div className={`card border-0 shadow-sm rounded-4 ${darkMode ? 'bg-dark-subtle' : 'bg-white'}`}>
@@ -256,8 +251,8 @@ const UserManagement = () => {
                         <i className="fa-solid fa-users fs-5"></i>
                     </div>
                     <div>
-                        <div className="text-muted small fw-semibold">Total Employees</div>
-                        <div className="fs-4 fw-bold">{users.length}</div>
+                        <div className="text-muted small fw-semibold">Active Employees</div>
+                        <div className="fs-4 fw-bold">{getActiveCount()} <span className="fs-6 fw-normal text-muted">/ {getEffectiveCapacity()}</span></div>
                     </div>
                 </div>
             </div>
@@ -269,11 +264,23 @@ const UserManagement = () => {
                         <i className="fa-solid fa-check-circle fs-5"></i>
                     </div>
                     <div>
-                        <div className="text-muted small fw-semibold">Active</div>
-                        <div className="fs-4 fw-bold">{users.filter(u=>u.is_active).length}</div>
+                        <div className="text-muted small fw-semibold">Available Seats</div>
+                        <div className="fs-4 fw-bold">{getAvailableSeats()}</div>
                     </div>
                 </div>
             </div>
+        </div>
+        
+        <div className="col-md-6 d-flex justify-content-end align-items-center">
+             {seatRequests.some(r => r.status === 'pending') ? (
+                 <div className="alert alert-warning rounded-pill py-2 px-4 mb-0 d-flex align-items-center">
+                    <i className="fa-solid fa-clock me-2"></i> Pending seat request awaiting approval
+                 </div>
+             ) : (
+                <button className="btn btn-outline-secondary rounded-pill px-4" onClick={() => setShowSeatModal(true)}>
+                    <i className="fa-solid fa-cart-plus me-2"></i> Request Additional Seats
+                </button>
+             )}
         </div>
       </div>
 
@@ -286,30 +293,7 @@ const UserManagement = () => {
                 <input className={`form-control border-0 ${darkMode ? 'bg-dark text-white' : 'bg-light'}`} placeholder="Search employees..." value={search} onChange={(e) => setSearch(e.target.value)} />
               </div>
             </div>
-            <div className="col-md-3">
-              <select className={`form-select border-0 ${darkMode ? 'bg-dark text-white' : 'bg-light'}`} value={departmentFilter} onChange={(e) => setDepartmentFilter(e.target.value)}>
-                <option value="">All Departments</option>
-                {DEPARTMENTS.map(d => <option key={d.value} value={d.value}>{d.label}</option>)}
-              </select>
-            </div>
-            <div className="col-md-3">
-              <select className={`form-select border-0 ${darkMode ? 'bg-dark text-white' : 'bg-light'}`} value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
-                <option value="">All Roles</option>
-                {EMPLOYEE_ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
-              </select>
-            </div>
           </div>
-          
-          {selectedIds.size > 0 && (
-            <div className="mt-3 p-2 bg-primary bg-opacity-10 rounded-3 d-flex align-items-center justify-content-between">
-                <span className="fw-semibold text-primary ms-2">{selectedIds.size} employees selected</span>
-                <div className="d-flex gap-2">
-                    <button className="btn btn-sm btn-success rounded-pill px-3" onClick={() => handleBulkAction('activate')}>Activate</button>
-                    <button className="btn btn-sm btn-warning rounded-pill px-3" onClick={() => handleBulkAction('deactivate')}>Deactivate</button>
-                    <button className="btn btn-sm btn-danger rounded-pill px-3" onClick={() => handleBulkAction('delete')}>Delete</button>
-                </div>
-            </div>
-          )}
         </div>
       </div>
 
@@ -329,12 +313,8 @@ const UserManagement = () => {
             <table className={`table table-hover mb-0 align-middle ${darkMode ? 'table-dark' : ''}`}>
               <thead className={darkMode ? 'bg-dark text-white' : 'bg-light text-muted'}>
                 <tr>
-                  <th className="ps-4" style={{width: '40px'}}>
-                    <input type="checkbox" className="form-check-input" checked={selectedIds.size === filteredUsers.length && filteredUsers.length > 0} onChange={toggleAll} />
-                  </th>
-                  <th className="fw-semibold py-3">Employee</th>
-                  <th className="fw-semibold py-3">Department & Title</th>
-                  <th className="fw-semibold py-3">Access Role</th>
+                  <th className="fw-semibold py-3 ps-4">Employee</th>
+                  <th className="fw-semibold py-3">System Role</th>
                   <th className="fw-semibold py-3">Status</th>
                   <th className="fw-semibold py-3 text-end pe-4">Actions</th>
                 </tr>
@@ -343,9 +323,6 @@ const UserManagement = () => {
                 {filteredUsers.map((u) => (
                   <tr key={u.id}>
                     <td className="ps-4">
-                        <input type="checkbox" className="form-check-input" checked={selectedIds.has(u.id)} onChange={() => toggleSelection(u.id)} />
-                    </td>
-                    <td>
                       <div className="d-flex align-items-center gap-3 py-2">
                         {u.avatar ? (
                             <img src={u.avatar} alt="Avatar" className="rounded-circle object-fit-cover" style={{ width: '42px', height: '42px' }} />
@@ -361,10 +338,10 @@ const UserManagement = () => {
                       </div>
                     </td>
                     <td>
-                        <div className="fw-semibold">{u.designation || '-'}</div>
-                        <div className="text-muted small">{DEPARTMENTS.find(d => d.value === u.department)?.label || 'Other'}</div>
+                        {u.role === 'platform_owner' ? <span className="badge bg-danger">Platform Owner</span> :
+                         u.role === 'company_admin' ? <span className="badge bg-primary">Owner / Admin</span> :
+                         <span className="badge bg-info text-dark">Employee</span>}
                     </td>
-                    <td>{getRoleBadge(u)}</td>
                     <td>
                       <span className={`badge rounded-pill ${u.is_active ? 'bg-success bg-opacity-10 text-success border border-success' : 'bg-secondary bg-opacity-10 text-secondary border border-secondary'}`}>
                         {u.is_active ? 'Active' : 'Inactive'}
@@ -377,17 +354,11 @@ const UserManagement = () => {
                         </Dropdown.Toggle>
                         <Dropdown.Menu className="shadow-lg border-0 rounded-3">
                           <Dropdown.Item className="py-2 fw-semibold" onClick={() => openDrawer(u)}>
-                            <i className="fa-solid fa-edit me-2 text-primary"></i> Edit Profile
-                          </Dropdown.Item>
-                          <Dropdown.Item className="py-2 fw-semibold" onClick={() => handleResetPassword(u.id)}>
-                            <i className="fa-solid fa-key me-2 text-warning"></i> Reset Password
+                            <i className="fa-solid fa-edit me-2 text-primary"></i> Edit Profile & Permissions
                           </Dropdown.Item>
                           <Dropdown.Divider />
                           <Dropdown.Item className="py-2 fw-semibold" onClick={() => handleToggleStatus(u.id, u.is_active)}>
                             {u.is_active ? <><i className="fa-solid fa-ban me-2 text-secondary"></i> Deactivate</> : <><i className="fa-solid fa-check-circle me-2 text-success"></i> Activate</>}
-                          </Dropdown.Item>
-                          <Dropdown.Item className="py-2 text-danger fw-semibold" onClick={() => handleDelete(u.id)}>
-                            <i className="fa-solid fa-trash me-2"></i> Delete Employee
                           </Dropdown.Item>
                         </Dropdown.Menu>
                       </Dropdown>
@@ -400,13 +371,13 @@ const UserManagement = () => {
         </div>
       )}
 
-      {/* Slide-over Drawer for Create/Edit */}
+      {/* Drawer */}
       {showDrawer && (
         <>
             <div className="modal-backdrop show" style={{zIndex: 1040}} onClick={() => setShowDrawer(false)}></div>
-            <div className={`offcanvas offcanvas-end show shadow-lg ${darkMode ? 'bg-dark text-white' : 'bg-white'}`} tabIndex="-1" style={{visibility: 'visible', width: '450px', zIndex: 1050}}>
+            <div className={`offcanvas offcanvas-end show shadow-lg ${darkMode ? 'bg-dark text-white' : 'bg-white'}`} tabIndex="-1" style={{visibility: 'visible', width: '500px', zIndex: 1050}}>
                 <div className="offcanvas-header border-bottom">
-                    <h5 className="offcanvas-title fw-bold">{editingUser ? 'Edit Employee Profile' : 'Add New Employee'}</h5>
+                    <h5 className="offcanvas-title fw-bold">{editingUser ? 'Edit Employee' : 'Add New Employee'}</h5>
                     <button type="button" className={`btn-close ${darkMode ? 'btn-close-white' : ''}`} onClick={() => setShowDrawer(false)}></button>
                 </div>
                 <div className="offcanvas-body">
@@ -416,66 +387,70 @@ const UserManagement = () => {
                             <div className="row g-3 mb-4">
                                 <div className="col-md-6">
                                     <label className="form-label fw-semibold small">First Name</label>
-                                    <input className={`form-control ${darkMode?'bg-dark-subtle text-white border-secondary':''}`} value={formData.first_name} onChange={(e) => setFormData({...formData, first_name: e.target.value})} required />
+                                    <input className={`form-control ${darkMode?'bg-dark-subtle text-white':''}`} value={formData.first_name} onChange={(e) => setFormData({...formData, first_name: e.target.value})} required />
                                 </div>
                                 <div className="col-md-6">
                                     <label className="form-label fw-semibold small">Last Name</label>
-                                    <input className={`form-control ${darkMode?'bg-dark-subtle text-white border-secondary':''}`} value={formData.last_name} onChange={(e) => setFormData({...formData, last_name: e.target.value})} required />
+                                    <input className={`form-control ${darkMode?'bg-dark-subtle text-white':''}`} value={formData.last_name} onChange={(e) => setFormData({...formData, last_name: e.target.value})} required />
                                 </div>
                                 <div className="col-12">
                                     <label className="form-label fw-semibold small">Email Address</label>
-                                    <input type="email" className={`form-control ${darkMode?'bg-dark-subtle text-white border-secondary':''}`} value={formData.email} onChange={(e) => setFormData({...formData, email: e.target.value})} required />
+                                    <input type="email" className={`form-control ${darkMode?'bg-dark-subtle text-white':''}`} value={formData.email} onChange={(e) => setFormData({...formData, email: e.target.value})} required />
                                 </div>
                                 <div className="col-12">
                                     <label className="form-label fw-semibold small">Phone Number</label>
-                                    <input className={`form-control ${darkMode?'bg-dark-subtle text-white border-secondary':''}`} value={formData.phone} onChange={(e) => setFormData({...formData, phone: e.target.value})} />
-                                </div>
-                            </div>
-                            
-                            <h6 className="fw-bold mb-3 text-primary">Employment Details</h6>
-                            <div className="row g-3 mb-4">
-                                <div className="col-12">
-                                    <label className="form-label fw-semibold small">Designation / Title</label>
-                                    <input className={`form-control ${darkMode?'bg-dark-subtle text-white border-secondary':''}`} placeholder="e.g. Senior Data Analyst" value={formData.designation} onChange={(e) => setFormData({...formData, designation: e.target.value})} />
-                                </div>
-                                <div className="col-12">
-                                    <label className="form-label fw-semibold small">Department</label>
-                                    <select className={`form-select ${darkMode?'bg-dark-subtle text-white border-secondary':''}`} value={formData.department} onChange={(e) => setFormData({...formData, department: e.target.value})}>
-                                        {DEPARTMENTS.map(d => <option key={d.value} value={d.value}>{d.label}</option>)}
-                                    </select>
+                                    <input className={`form-control ${darkMode?'bg-dark-subtle text-white':''}`} value={formData.phone} onChange={(e) => setFormData({...formData, phone: e.target.value})} />
                                 </div>
                             </div>
 
-                            <h6 className="fw-bold mb-3 text-primary">Access & Security</h6>
+                            <h6 className="fw-bold mb-3 text-primary">System Role</h6>
                             <div className="row g-3 mb-4">
                                 {isPlatformOwner() && (
                                 <div className="col-12">
-                                    <label className="form-label fw-semibold small">System Role</label>
-                                    <select className={`form-select ${darkMode?'bg-dark-subtle text-white border-secondary':''}`} value={formData.role} onChange={(e) => setFormData({...formData, role: e.target.value})}>
+                                    <select className={`form-select ${darkMode?'bg-dark-subtle text-white':''}`} value={formData.role} onChange={(e) => setFormData({...formData, role: e.target.value})}>
                                         <option value="company_admin">Company Admin (Full Access)</option>
-                                        <option value="company_employee">Company Employee (RBAC)</option>
+                                        <option value="company_employee">Company Employee (Granular Permissions)</option>
                                     </select>
                                 </div>
                                 )}
-                                
-                                {formData.role === 'company_employee' && (
-                                <div className="col-12">
-                                    <label className="form-label fw-semibold small">Enterprise RBAC Role</label>
-                                    <select className={`form-select border-primary ${darkMode?'bg-dark-subtle text-white':''}`} value={formData.employee_role} onChange={(e) => setFormData({...formData, employee_role: e.target.value})}>
-                                        {EMPLOYEE_ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
-                                    </select>
-                                    <div className="form-text mt-2"><i className="fa-solid fa-shield-alt text-success me-1"></i> Defines module access permissions</div>
-                                </div>
-                                )}
-
                                 {!editingUser && (
                                 <div className="col-12">
                                     <label className="form-label fw-semibold small">Initial Password</label>
-                                    <input type="password" className={`form-control ${darkMode?'bg-dark-subtle text-white border-secondary':''}`} value={formData.password} onChange={(e) => setFormData({...formData, password: e.target.value})} required minLength="8" />
-                                    <div className="form-text">Welcome email will be sent automatically.</div>
+                                    <input type="password" className={`form-control ${darkMode?'bg-dark-subtle text-white':''}`} value={formData.password} onChange={(e) => setFormData({...formData, password: e.target.value})} required minLength="8" />
                                 </div>
                                 )}
                             </div>
+
+                            {formData.role === 'company_employee' && (
+                                <>
+                                    <h6 className="fw-bold mb-3 text-primary border-top pt-4">Explicit Permissions</h6>
+                                    <p className="small text-muted mb-3">Select the exact actions this employee can perform. Permissions cannot override subscription limits.</p>
+                                    
+                                    <Accordion>
+                                        {PERMISSION_GROUPS.map((group, idx) => (
+                                            <Accordion.Item eventKey={String(idx)} key={group.key} className={darkMode ? 'bg-dark text-white border-secondary' : ''}>
+                                                <Accordion.Header>
+                                                    <span className={darkMode ? 'text-white fw-semibold' : 'fw-semibold'}>{group.title}</span>
+                                                </Accordion.Header>
+                                                <Accordion.Body>
+                                                    {group.perms.map(p => (
+                                                        <div className="form-check form-switch mb-2" key={p.id}>
+                                                            <input 
+                                                                className="form-check-input" 
+                                                                type="checkbox" 
+                                                                id={p.id}
+                                                                checked={formData.permissions[p.id] || false}
+                                                                onChange={() => handleTogglePermission(p.id)}
+                                                            />
+                                                            <label className="form-check-label" htmlFor={p.id}>{p.label}</label>
+                                                        </div>
+                                                    ))}
+                                                </Accordion.Body>
+                                            </Accordion.Item>
+                                        ))}
+                                    </Accordion>
+                                </>
+                            )}
                         </div>
                         <div className="mt-4 pt-3 border-top d-flex gap-2">
                             <button type="submit" className="btn btn-primary rounded-pill fw-bold flex-grow-1">Save Employee</button>
@@ -486,6 +461,25 @@ const UserManagement = () => {
             </div>
         </>
       )}
+
+      {/* Seat Modal */}
+      <Modal show={showSeatModal} onHide={() => setShowSeatModal(false)} centered contentClassName={darkMode ? 'bg-dark text-white' : ''}>
+        <Modal.Header closeButton closeVariant={darkMode ? 'white' : undefined}>
+            <Modal.Title className="fw-bold">Request Additional Seats</Modal.Title>
+        </Modal.Header>
+        <Modal.Body>
+            <p className="text-muted">You have reached your active employee capacity limit. Request additional seats from the Platform Owner to add more employees.</p>
+            <div className="mb-3">
+                <label className="form-label fw-semibold">Quantity to Request</label>
+                <input type="number" min="1" max="100" className={`form-control ${darkMode ? 'bg-dark-subtle text-white' : ''}`} value={requestQuantity} onChange={(e) => setRequestQuantity(parseInt(e.target.value) || 1)} />
+            </div>
+        </Modal.Body>
+        <Modal.Footer className="border-0">
+            <Button variant="light" className="rounded-pill" onClick={() => setShowSeatModal(false)}>Cancel</Button>
+            <Button variant="primary" className="rounded-pill px-4 fw-bold" onClick={handleRequestSeats}>Submit Request</Button>
+        </Modal.Footer>
+      </Modal>
+
     </div>
   );
 };

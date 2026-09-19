@@ -44,6 +44,7 @@ const ProfilePage = lazy(() => import('./pages/ProfilePage'));
 const AuditLogs = lazy(() => import('./pages/AuditLogs'));
 const EmailLogs = lazy(() => import('./pages/EmailLogs'));
 const PlatformTickets = lazy(() => import('./pages/PlatformTickets'));
+const PlatformSeatManagement = lazy(() => import('./pages/PlatformSeatManagement'));
 const PlatformInquiries = lazy(() => import('./pages/PlatformInquiries'));
 const CompanyTickets = lazy(() => import('./pages/CompanyTickets'));
 const TicketDetail = lazy(() => import('./pages/TicketDetail'));
@@ -134,6 +135,7 @@ function App() {
                     <Route path="announcements"    element={withSuspense(PlatformAnnouncements)} />
                     <Route path="email-logs"       element={withSuspense(EmailLogs)} />
                     <Route path="audit-logs"       element={withSuspense(AuditLogs)} />
+                    <Route path="seat-requests"    element={withSuspense(PlatformSeatManagement)} />
                     <Route path="support-tickets"  element={withSuspense(PlatformTickets)} />
                     <Route path="support-tickets/:id"  element={withSuspense(TicketDetail)} />
                     <Route path="inquiries"        element={withSuspense(PlatformInquiries)} />
@@ -202,6 +204,7 @@ function App() {
                     <Route path="notifications"  element={withSuspense(Notifications)} />
                     <Route path="announcements"  element={withSuspense(Announcements)} />
                     <Route path="users"          element={withSuspense(UserManagement)} />
+                    <Route path="audit-logs"     element={withSuspense(AuditLogs)} />
                     <Route path="branding"       element={withSuspense(CompanyBranding)} />
                     <Route path="settings"       element={withSuspense(Settings)} />
                     <Route path="profile"        element={withSuspense(ProfilePage)} />

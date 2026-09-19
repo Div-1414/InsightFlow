@@ -483,7 +483,8 @@ const CompanySidebar = ({ isMobileOpen, setIsMobileOpen, isCollapsed, toggleColl
       items: [
         { path: '/company/notifications', icon: 'fa-bell', label: 'Alerts', visible: true },
         { path: '/company/announcements', icon: 'fa-bullhorn', label: 'Broadcasts', visible: isCompanyAdmin() },
-        { path: '/company/users', icon: 'fa-users', label: 'Team', visible: isCompanyAdmin() },
+        { path: '/company/users', icon: 'fa-users', label: 'Team', visible: isCompanyAdmin() || hasPermission('view_team') },
+        { path: '/company/audit-logs', icon: 'fa-shield-halved', label: 'Activity Logs', visible: isCompanyAdmin() },
         { path: '/company/subscription', icon: 'fa-credit-card', label: 'Billing', visible: isCompanyAdmin() },
         { path: '/company/settings', icon: 'fa-cog', label: 'Settings', visible: isCompanyAdmin() },
         { path: '/company/support-tickets', icon: 'fa-ticket', label: 'Support', visible: isCompanyAdmin() },

@@ -19,6 +19,8 @@ class IsSalesSubscriberPermission(permissions.BasePermission):
             return False
             
         # 2. Employee RBAC Check
+        req_perms = getattr(view, 'explicit_permissions', {'view': 'view_sales', 'manage': 'manage_sales'})
+        
         if request.method in ['POST', 'PUT', 'PATCH', 'DELETE']:
-            return request.user.has_permission('manage_sales')
-        return request.user.has_permission('view_sales')
+            return request.user.has_permission(req_perms['manage'])
+        return request.user.has_permission(req_perms['view'])

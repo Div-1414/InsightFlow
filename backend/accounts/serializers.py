@@ -194,6 +194,16 @@ class UserSerializer(serializers.ModelSerializer):
         except Exception:
             return None
 
+    permissions = serializers.SerializerMethodField()
+    
+    def get_permissions(self, obj):
+        try:
+            if hasattr(obj, 'employee_profile'):
+                return obj.employee_profile.permissions or {}
+            return {}
+        except Exception:
+            return {}
+
     class Meta:
         model = User
         fields = [
@@ -203,27 +213,36 @@ class UserSerializer(serializers.ModelSerializer):
             'phone', 'avatar', 'is_active',
             'can_access_inventory', 'can_access_analytics', 'can_access_business_advisor',
             'company_currency', 'company_plan_name',
-            'employee_role', 'department', 'designation',
+            'employee_role', 'department', 'designation', 'permissions',
             'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
 
 
+from .models import EmployeeSeatRequest
+
+class EmployeeSeatRequestSerializer(serializers.ModelSerializer):
+    requested_by_name = serializers.CharField(source='requested_by.get_full_name', read_only=True)
+    approved_by_name = serializers.CharField(source='approved_by.get_full_name', read_only=True)
+    
+    class Meta:
+        model = EmployeeSeatRequest
+        fields = '__all__'
+        read_only_fields = ['company', 'status', 'approved_quantity', 'price_per_seat', 'requested_by', 'approved_by', 'requested_by_name', 'approved_by_name']
 
 class UserCreateSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True, min_length=8)
-    employee_role = serializers.CharField(write_only=True, required=False)
-    department = serializers.CharField(write_only=True, required=False)
-    designation = serializers.CharField(write_only=True, required=False)
+    password = serializers.CharField(write_only=True, min_length=8, required=False)
+    permissions = serializers.JSONField(write_only=True, required=False)
     
     class Meta:
         model = User
-        fields = ['email', 'first_name', 'last_name', 'role', 'company', 'phone', 'password', 'employee_role', 'department', 'designation']
+        fields = ['email', 'first_name', 'last_name', 'role', 'company', 'phone', 'password', 'permissions']
+        extra_kwargs = {
+            'company': {'read_only': True}
+        }
     
     def create(self, validated_data):
-        employee_role = validated_data.pop('employee_role', 'staff')
-        department = validated_data.pop('department', 'other')
-        designation = validated_data.pop('designation', '')
+        permissions = validated_data.pop('permissions', {})
         password = validated_data.pop('password')
         
         user = User(**validated_data)
@@ -233,17 +252,16 @@ class UserCreateSerializer(serializers.ModelSerializer):
         if user.role == 'company_employee':
             EmployeeProfile.objects.create(
                 user=user,
-                employee_role=employee_role,
-                department=department,
-                designation=designation
+                permissions=permissions,
+                employee_role='staff', # default legacy
+                department='other', # default legacy
+                designation=''
             )
             
         return user
 
     def update(self, instance, validated_data):
-        employee_role = validated_data.pop('employee_role', None)
-        department = validated_data.pop('department', None)
-        designation = validated_data.pop('designation', None)
+        permissions = validated_data.pop('permissions', None)
         # Password is excluded on update (handled by reset_password action)
         validated_data.pop('password', None)
 
@@ -253,14 +271,9 @@ class UserCreateSerializer(serializers.ModelSerializer):
         instance.save()
 
         # Sync EmployeeProfile
-        if instance.role == 'company_employee':
+        if instance.role == 'company_employee' and permissions is not None:
             profile, _ = EmployeeProfile.objects.get_or_create(user=instance)
-            if employee_role is not None:
-                profile.employee_role = employee_role
-            if department is not None:
-                profile.department = department
-            if designation is not None:
-                profile.designation = designation
+            profile.permissions = permissions
             profile.save()
 
         return instance

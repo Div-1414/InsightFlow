@@ -17,6 +17,7 @@ from django.contrib.auth.tokens import default_token_generator
 from django.utils.http import urlsafe_base64_encode, urlsafe_base64_decode
 from django.utils.encoding import force_bytes, force_str
 from datetime import timedelta
+from .services import EmployeeLimitService
 from .models import (
     Company, PricingPlan, SubscriptionFeature, Subscription, Payment, User,
     AuditLog, ActivityLog, CompanyBlockLog,
@@ -1595,9 +1596,19 @@ class RevenueDashboardView(generics.GenericAPIView):
 
 
 
+class IsTeamManagerPermission(IsAuthenticated):
+    def has_permission(self, request, view):
+        if not super().has_permission(request, view):
+            return False
+        if request.user.is_platform_owner or request.user.is_company_admin:
+            return True
+        if request.method in ['POST', 'PUT', 'PATCH', 'DELETE']:
+            return request.user.has_permission('manage_team')
+        return request.user.has_permission('view_team')
+
 class UserViewSet(viewsets.ModelViewSet):
     serializer_class = UserSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsTeamManagerPermission]
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ['email', 'first_name', 'last_name']
     ordering_fields = ['created_at', 'role']
@@ -1616,46 +1627,67 @@ class UserViewSet(viewsets.ModelViewSet):
         return UserSerializer
 
     def perform_create(self, serializer):
-        # We need the plain password before it gets hashed
-        plain_password = self.request.data.get('password')
+        from django.db import transaction
+        from rest_framework.exceptions import PermissionDenied
+        from .services import EmployeeLimitService
         
-        if not self.request.user.is_platform_owner:
-            user = serializer.save(company=self.request.user.company)
-        else:
-            user = serializer.save()
+        company = self.request.user.company if not self.request.user.is_platform_owner else None
+        
+        with transaction.atomic():
+            if company:
+                from .models import Subscription
+                Subscription.objects.select_for_update().filter(company=company).first()
+                available_seats = EmployeeLimitService.get_available_seats(company)
+                if available_seats <= 0:
+                    raise PermissionDenied({'error': 'employee_limit_reached', 'detail': 'Your current plan does not have an available employee seat.'})
             
-        # Send welcome email
-        try:
-            from emails.services import EmailService
-            EmailService.send_email(
+            plain_password = self.request.data.get('password')
+            
+            if not self.request.user.is_platform_owner:
+                user = serializer.save(company=self.request.user.company)
+            else:
+                user = serializer.save()
+                
+            from .models import AuditLog
+            AuditLog.objects.create(
+                user=self.request.user,
                 company=user.company,
-                recipient=user.email,
-                email_type='user_invitation',
-                context={
-                    'company_name': user.company.name if user.company else 'InsightFlow',
-                    'employee_name': user.get_full_name(),
-                    'temporary_password': plain_password,
-                    'login_url': 'http://localhost:3000/login',
-                }
+                action='create',
+                entity_type='user',
+                entity_id=str(user.id),
+                description=f'Employee Created: {user.email}'
             )
-        except Exception:
-            pass
-        
-        # Notify company admins of new employee
-        try:
-            from notifications.services import NotificationService
-            NotificationService.send_notification(
-                company=user.company,
-                receiver_user=None,
-                notification_type='announcement',
-                category='system',
-                priority='normal',
-                source_module='accounts',
-                title='New Employee Added',
-                message=f'{user.get_full_name()} has joined your team as {user.employee_role or "Staff"}.'
-            )
-        except Exception:
-            pass
+            
+            try:
+                from emails.services import EmailService
+                EmailService.send_email(
+                    company=user.company,
+                    recipient=user.email,
+                    email_type='user_invitation',
+                    context={
+                        'company_name': user.company.name if user.company else 'InsightFlow',
+                        'employee_name': user.get_full_name(),
+                        'temporary_password': plain_password,
+                        'login_url': 'http://localhost:3000/login',
+                    }
+                )
+            except Exception:
+                pass
+            
+            try:
+                from notifications.services import NotificationService
+                NotificationService.send_notification(
+                    company=user.company,
+                    receiver_user=None,
+                    notification_type='announcement',
+                    category='system',
+                    priority='normal',
+                    source_module='accounts',
+                    title='New Employee Added',
+                    message=f'{user.get_full_name()} has joined your team.'
+                )
+            except Exception:
+                pass
 
     @action(detail=False, methods=['get'])
     def me(self, request):
@@ -1664,28 +1696,62 @@ class UserViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'])
     def activate(self, request, pk=None):
+        from django.db import transaction
+        from rest_framework.exceptions import PermissionDenied
+        from .services import EmployeeLimitService
+        
         user = self.get_object()
-        user.activate(performed_by=request.user)
-        try:
-            from notifications.services import NotificationService
-            NotificationService.send_notification(
+        
+        with transaction.atomic():
+            if user.company:
+                from .models import Subscription
+                Subscription.objects.select_for_update().filter(company=user.company).first()
+                available_seats = EmployeeLimitService.get_available_seats(user.company)
+                if available_seats <= 0:
+                    raise PermissionDenied({'error': 'employee_limit_reached', 'detail': 'Your current plan does not have an available employee seat.'})
+                    
+            user.activate(performed_by=request.user)
+            
+            from .models import AuditLog
+            AuditLog.objects.create(
+                user=request.user,
                 company=user.company,
-                receiver_user=user,
-                notification_type='system',
-                category='system',
-                priority='normal',
-                source_module='accounts',
-                title='Account Activated',
-                message=f'Your account has been activated by {request.user.get_full_name() or request.user.email}.'
+                action='activate',
+                entity_type='user',
+                entity_id=str(user.id),
+                description=f'Employee Activated: {user.email}'
             )
-        except Exception:
-            pass
+            
+            try:
+                from notifications.services import NotificationService
+                NotificationService.send_notification(
+                    company=user.company,
+                    receiver_user=user,
+                    notification_type='system',
+                    category='system',
+                    priority='normal',
+                    source_module='accounts',
+                    title='Account Activated',
+                    message=f'Your account has been activated by {request.user.get_full_name() or request.user.email}.'
+                )
+            except Exception:
+                pass
         return Response({'status': 'User activated'})
 
     @action(detail=True, methods=['post'])
     def deactivate(self, request, pk=None):
         user = self.get_object()
         user.deactivate(performed_by=request.user)
+        
+        from .models import AuditLog
+        AuditLog.objects.create(
+            user=request.user,
+            company=user.company,
+            action='deactivate',
+            entity_type='user',
+            entity_id=str(user.id),
+            description=f'Employee Deactivated: {user.email}'
+        )
         try:
             from notifications.services import NotificationService
             NotificationService.send_notification(
@@ -1704,7 +1770,7 @@ class UserViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'])
     def reset_password(self, request, pk=None):
-        if not request.user.is_company_admin and not request.user.is_platform_owner:
+        if not request.user.is_company_admin and not request.user.is_platform_owner and not request.user.has_permission('manage_team'):
             return Response({'detail': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
             
         user = self.get_object()
@@ -1768,13 +1834,19 @@ class UserViewSet(viewsets.ModelViewSet):
 
 class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = AuditLogSerializer
-    permission_classes = [IsPlatformOwnerPermission]
+    permission_classes = [IsAuthenticated]
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ['action', 'description', 'user__email']
     ordering_fields = ['created_at']
 
     def get_queryset(self):
-        return AuditLog.objects.select_related('user', 'company').order_by('-created_at')
+        user = self.request.user
+        qs = AuditLog.objects.select_related('user', 'company').order_by('-created_at')
+        if user.is_platform_owner:
+            return qs
+        if user.is_company_admin:
+            return qs.filter(company=user.company)
+        return qs.none()
 
 
 class ActivityLogViewSet(viewsets.ReadOnlyModelViewSet):
@@ -2367,6 +2439,7 @@ class SuperAdminDashboardView(generics.GenericAPIView):
 
             'pending_upgrade_requests': UpgradeRequest.objects.filter(status='pending').count(),
             'pending_trial_requests': TrialRequest.objects.filter(status='pending').count(),
+            'pending_seat_requests': EmployeeSeatRequest.objects.filter(status='pending').count(),
             'pending_payments': Payment.objects.filter(status='pending').count(),
             'open_support_requests': Ticket.objects.filter(status__in=['open', 'in_progress']).count(),
             'emails_sent': EmailLog.objects.count(),
@@ -2507,3 +2580,118 @@ class FeatureAccessViewSet(viewsets.ModelViewSet):
         access.is_enabled = not access.is_enabled
         access.save()
         return Response({'status': 'enabled' if access.is_enabled else 'disabled', 'is_enabled': access.is_enabled})
+
+
+from .models import EmployeeSeatRequest, SystemSettings
+from .serializers import EmployeeSeatRequestSerializer
+
+class EmployeeSeatRequestViewSet(viewsets.ModelViewSet):
+    serializer_class = EmployeeSeatRequestSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        user = self.request.user
+        if user.is_platform_owner:
+            return EmployeeSeatRequest.objects.all().order_by('-created_at')
+        return EmployeeSeatRequest.objects.filter(company=user.company).order_by('-created_at')
+
+    def perform_create(self, serializer):
+        user = self.request.user
+        
+        # Check if there's already a pending request
+        if EmployeeSeatRequest.objects.filter(company=user.company, status='pending').exists():
+            from rest_framework.exceptions import ValidationError
+            raise ValidationError({'detail': 'A pending request already exists for your company.'})
+            
+        sys_settings = SystemSettings.objects.first()
+        price = sys_settings.additional_employee_seat_price if sys_settings else 500.00
+        
+        instance = serializer.save(
+            company=user.company,
+            requested_by=user,
+            status='pending',
+            price_per_seat=price
+        )
+        
+        from .models import AuditLog
+        AuditLog.objects.create(
+            user=user,
+            company=user.company,
+            action='create',
+            entity_type='seat_request',
+            entity_id=str(instance.id),
+            description=f'Seat Request Submitted for {instance.requested_quantity} seats'
+        )
+
+    @action(detail=True, methods=['post'])
+    def approve(self, request, pk=None):
+        if not request.user.is_platform_owner:
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("Only Platform Owners can approve seat requests.")
+            
+        instance = self.get_object()
+        if instance.status != 'pending':
+            from rest_framework.exceptions import ValidationError
+            raise ValidationError({'detail': 'Only pending requests can be approved.'})
+            
+        approved_quantity = int(request.data.get('approved_quantity', instance.requested_quantity))
+        
+        instance.status = 'approved'
+        instance.approved_quantity = approved_quantity
+        instance.approved_by = request.user
+        instance.save()
+        
+        from .models import AuditLog
+        AuditLog.objects.create(
+            user=request.user,
+            company=instance.company,
+            action='approve',
+            entity_type='seat_request',
+            entity_id=str(instance.id),
+            description=f'Seat Request Approved for {approved_quantity} seats'
+        )
+        
+        try:
+            from notifications.services import NotificationService
+            NotificationService.send_notification(
+                company=instance.company,
+                receiver_user=instance.requested_by,
+                notification_type='system',
+                category='system',
+                priority='high',
+                source_module='accounts',
+                title='Seat Request Approved',
+                message=f'Your request for {approved_quantity} additional employee seats has been approved.'
+            )
+        except Exception:
+            pass
+            
+        from rest_framework.response import Response
+        return Response({'status': 'approved', 'approved_quantity': approved_quantity})
+
+    @action(detail=True, methods=['post'])
+    def reject(self, request, pk=None):
+        if not request.user.is_platform_owner:
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("Only Platform Owners can reject seat requests.")
+            
+        instance = self.get_object()
+        if instance.status != 'pending':
+            from rest_framework.exceptions import ValidationError
+            raise ValidationError({'detail': 'Only pending requests can be rejected.'})
+            
+        instance.status = 'rejected'
+        instance.save()
+        
+        from .models import AuditLog
+        AuditLog.objects.create(
+            user=request.user,
+            company=instance.company,
+            action='reject',
+            entity_type='seat_request',
+            entity_id=str(instance.id),
+            description=f'Seat Request Rejected'
+        )
+        
+        from rest_framework.response import Response
+        return Response({'status': 'rejected'})

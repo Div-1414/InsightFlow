@@ -9,6 +9,7 @@ from .views import (
     SuperAdminDashboardView, DiscountCouponViewSet, InvoiceViewSet,
     SubscriptionHistoryViewSet, RenewalHistoryViewSet, FeatureAccessViewSet,
     RevenueDashboardView, CompanyDashboardView,
+    EmployeeSeatRequestViewSet
 )
 from .treasury_views import TreasuryViewSet
 from .suite_treasury_views import SuiteTreasuryViewSet
@@ -36,6 +37,7 @@ router.register('trial-requests', TrialRequestViewSet, basename='trial-request')
 router.register('demo-requests', DemoRequestViewSet, basename='demo-request')
 router.register('upgrade-requests', UpgradeRequestViewSet, basename='upgrade-request')
 router.register('system-settings', SystemSettingsViewSet, basename='system-settings')
+router.register('employee-seat-requests', EmployeeSeatRequestViewSet, basename='employee-seat-request')
 
 urlpatterns = [
     path('', include(router.urls)),

@@ -33,9 +33,13 @@ class IsInventorySubscriberPermission(IsAuthenticated):
         try:
             if not request.user.can_access_inventory:
                 return False
+            
+            # Allow views to define their specific explicit permissions, default to inventory
+            req_perms = getattr(view, 'explicit_permissions', {'view': 'view_inventory', 'manage': 'manage_inventory'})
+            
             if request.method in ['POST', 'PUT', 'PATCH', 'DELETE']:
-                return request.user.has_permission('manage_inventory')
-            return request.user.has_permission('view_inventory')
+                return request.user.has_permission(req_perms['manage'])
+            return request.user.has_permission(req_perms['view'])
         except Exception:
             return False
 
@@ -127,6 +131,7 @@ class CategoryViewSet(BaseTenantViewSet):
 
 
 class SupplierViewSet(BaseTenantViewSet):
+    explicit_permissions = {'view': 'view_suppliers', 'manage': 'manage_suppliers'}
     queryset_model = Supplier
     serializer_class = SupplierSerializer
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
@@ -445,6 +450,7 @@ class StockMovementViewSet(viewsets.ReadOnlyModelViewSet):
 # ---------------------------------------------------------------------------
 
 class PurchaseOrderViewSet(viewsets.ModelViewSet):
+    explicit_permissions = {'view': 'view_purchases', 'manage': 'manage_purchases'}
     serializer_class = PurchaseOrderSerializer
     permission_classes = [IsInventorySubscriberPermission]
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
@@ -652,6 +658,7 @@ class InventoryReportViewSet(viewsets.ViewSet):
 # ---------------------------------------------------------------------------
 
 class WarehouseViewSet(BaseTenantViewSet):
+    explicit_permissions = {'view': 'view_inventory', 'manage': 'manage_warehouses'}
     queryset_model = Warehouse
     serializer_class = WarehouseSerializer
 
@@ -876,6 +883,7 @@ class WarehouseStockViewSet(viewsets.ReadOnlyModelViewSet):
 # ---------------------------------------------------------------------------
 
 class WarehouseTransferViewSet(viewsets.ReadOnlyModelViewSet):
+    explicit_permissions = {'view': 'view_inventory', 'manage': 'manage_stock'}
     """
     Read-only view of all Warehouse Transfers (Transfer History).
     Transfers are created through the WarehouseViewSet.transfer_stock action.

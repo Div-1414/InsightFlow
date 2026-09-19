@@ -416,33 +416,47 @@ class User(AbstractUser):
     def has_permission(self, permission_name):
         if self.is_platform_owner:
             return True
+            
+        if not self.company or not hasattr(self.company, 'subscription'):
+            return False
+            
+        # 1. SUBSCRIPTION CHECK
+        sub = self.company.subscription
+        # Inventory Module
+        inventory_perms = [
+            'view_inventory', 'manage_inventory', 'manage_stock', 
+            'view_purchases', 'manage_purchases', 
+            'view_suppliers', 'manage_suppliers', 'manage_warehouses'
+        ]
+        if permission_name in inventory_perms and not sub.can_access_inventory:
+            return False
+            
+        # Analytics Module
+        analytics_perms = ['view_analytics', 'view_reports']
+        if permission_name in analytics_perms and not sub.can_access_analytics:
+            return False
+            
+        # Business Advisor
+        advisor_perms = ['view_business_advisor', 'view_forecasts']
+        if permission_name in advisor_perms and not sub.can_access_business_advisor:
+            return False
+            
+        # Suite Treasury
+        treasury_perms = ['view_treasury', 'manual_treasury']
+        if permission_name in treasury_perms and (not sub.plan or sub.plan.slug != 'business_suite'):
+            return False
+            
+        # 2. ROLE / EXPLICIT PERMISSION CHECK
         if self.is_company_admin:
             return True
             
         if not self.is_company_employee:
             return False
             
-        # Employee RBAC
         try:
             profile = self.employee_profile
-            # If the specific permission is overridden in the JSON field
-            if profile.permissions and permission_name in profile.permissions:
-                return profile.permissions[permission_name]
-                
-            # Default role permissions
-            role_permissions = {
-                'staff': [],
-                'manager': ['view_inventory', 'manage_inventory', 'view_analytics', 'manage_analytics', 'view_reports', 'view_sales', 'manage_sales', 'view_customers', 'manage_customers'],
-                'inventory_manager': ['view_inventory', 'manage_inventory', 'view_suppliers', 'manage_suppliers', 'view_purchases', 'manage_purchases'],
-                'sales_manager': ['view_sales', 'manage_sales', 'view_customers', 'manage_customers', 'view_reports'],
-                'analytics_manager': ['view_analytics', 'manage_analytics', 'view_forecasts', 'view_reports'],
-            }
-            
-            perms = role_permissions.get(profile.employee_role, [])
-            return permission_name in perms
-            
+            return bool(profile.permissions.get(permission_name, False))
         except Exception:
-            # Fallback for employees without profile
             return False
             
     @property
@@ -615,6 +629,7 @@ class SystemSettings(models.Model):
     default_timezone = models.CharField(max_length=50, default='Asia/Kolkata')
     allow_self_registration = models.BooleanField(default=True)
     trial_days = models.IntegerField(default=14)
+    additional_employee_seat_price = models.DecimalField(max_digits=10, decimal_places=2, default=500.00, help_text="Price per additional employee seat")
     updated_at = models.DateTimeField(auto_now=True)
     
     class Meta:
@@ -1156,3 +1171,27 @@ class SuiteTreasury(models.Model):
             return self.balance_before + self.amount
         else:
             return self.balance_before - self.amount
+class EmployeeSeatRequest(models.Model):
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('approved', 'Approved'),
+        ('rejected', 'Rejected'),
+        ('cancelled', 'Cancelled')
+    ]
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    company = models.ForeignKey('accounts.Company', on_delete=models.CASCADE, related_name='seat_requests')
+    requested_quantity = models.IntegerField(default=1)
+    approved_quantity = models.IntegerField(default=0)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    reason = models.TextField(blank=True)
+    price_per_seat = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    requested_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='requested_seats')
+    approved_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='approved_seats')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+        
+    def __str__(self):
+        return f"{self.company.name} - {self.requested_quantity} seats ({self.status})"

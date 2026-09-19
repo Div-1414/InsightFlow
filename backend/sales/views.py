@@ -13,6 +13,7 @@ from accounts.models import Company
 
 
 class CustomerViewSet(viewsets.ModelViewSet):
+    explicit_permissions = {'view': 'view_customers', 'manage': 'manage_customers'}
     serializer_class = CustomerSerializer
     permission_classes = [IsSalesSubscriberPermission]
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]

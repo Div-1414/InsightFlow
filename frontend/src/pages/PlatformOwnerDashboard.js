@@ -380,6 +380,7 @@ const PlatformOwnerDashboard = () => {
   // Pending actions — real counts from DB
   const pendingItems = [
     { label: 'Upgrade Requests', value: stats?.pending_upgrade_requests ?? 0, icon: 'fa-arrow-up',   color: '#D4A017', route: '/platform/upgrade-requests' },
+    { label: 'Seat Requests',    value: stats?.pending_seat_requests ?? 0,    icon: 'fa-user-plus',  color: '#B87333', route: '/platform/seat-requests' },
     { label: 'Trial Requests',   value: stats?.pending_trial_requests ?? 0,   icon: 'fa-clock',      color: '#B87333', route: '/platform/trial-requests' },
     { label: 'Support Tickets',  value: stats?.open_support_requests ?? 0,    icon: 'fa-ticket',     color: '#ef4444', route: '/platform/support-tickets' },
     { label: 'Pending Payments', value: stats?.pending_payments ?? 0,         icon: 'fa-money-bill', color: '#16a34a', route: '/platform/payments' },

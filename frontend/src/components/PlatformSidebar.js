@@ -226,6 +226,7 @@ const navGroups = [
     label: 'Requests',
     items: [
       { path: '/platform/upgrade-requests', icon: 'fa-arrow-up', label: 'Upgrade Requests' },
+      { path: '/platform/seat-requests', icon: 'fa-user-plus', label: 'Seat Requests' },
       { path: '/platform/trial-requests', icon: 'fa-clock', label: 'Trial Requests' },
       { path: '/platform/support-tickets', icon: 'fa-ticket', label: 'Support Tickets' },
     ]

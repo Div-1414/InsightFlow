@@ -158,16 +158,7 @@ export const AuthProvider = ({ children }) => {
     if (isCompanyAdmin()) return true;
     
     if (isCompanyEmployee()) {
-        const role = user.employee_role || 'staff';
-        const rolePermissions = {
-            'staff': [],
-            'manager': ['view_inventory', 'manage_inventory', 'view_analytics', 'manage_analytics', 'view_reports', 'view_sales', 'manage_sales', 'view_customers', 'manage_customers'],
-            'inventory_manager': ['view_inventory', 'manage_inventory', 'view_suppliers', 'manage_suppliers', 'view_purchases', 'manage_purchases'],
-            'sales_manager': ['view_sales', 'manage_sales', 'view_customers', 'manage_customers', 'view_reports'],
-            'analytics_manager': ['view_analytics', 'manage_analytics', 'view_forecasts', 'view_reports'],
-        };
-        const perms = rolePermissions[role] || [];
-        return perms.includes(permission);
+        return !!(user.permissions && user.permissions[permission]);
     }
     return false;
   };
